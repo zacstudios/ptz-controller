@@ -14,7 +14,7 @@ controller on a trusted network only.
 - Export your settings on the controller's own web page, and have the manufacturer's official v0.1.9 firmware file at hand: it is the way back if something goes wrong.
 - The controller restarts, so don't do this just before an event.
 - You need a Mac with Python 3, on the same network as the controller.
-- Download `ptz-controller-addons-v1.1.0.zip` from the [latest release](https://github.com/zacstudios/ptz-controller/releases/latest) and unzip it. If macOS blocks a `.command` file: System Settings > Privacy & Security > **Open Anyway**.
+- Download `ptz-controller-addons-v1.1.1.zip` from the [latest release](https://github.com/zacstudios/ptz-controller/releases/latest) and unzip it. If macOS blocks a `.command` file: System Settings > Privacy & Security > **Open Anyway**.
 
 **Way A: install from the Mac**
 1. Right-click **Check PTZ Controller.command** and choose **Open**.
@@ -724,6 +724,14 @@ The log line still shows the HTTP address (it names the camera); no fallback lin
 - Hook: CAM, the digits and ENTER are now hidden from the screen program; on ENTER it runs `ptzosd cam n`, which types CAM n
   ENTER only if the camera exists. So a missing number leaves the picture alone. An entry is forgotten 10 s after its last key.
 - Undo: `ptzosd.bak-nocam` and `libptzkeys-qt.so.5.bak-nocam`, then restart qt.
+
+## Selecting the camera that is already on screen (2026-12-22)
+- M1/M2, CAM n ENTER and the web buttons all run `ptzosd cam n`, which used to type CAM n ENTER every time; for the camera already
+  showing that closed and reopened its video. Now `on_screen` checks first: n is selected, LastConnectDev names it, no menu is open and
+  the decoder's picture count is rising -> only the CAMERA n badge, nothing typed (log: "already selected, not reloaded").
+- Pressed again within 4 s of choosing it: nothing typed either, so quick repeats do not restart the switch.
+- Black or frozen picture: typed as before, so pressing the camera again still reloads the video.
+- Undo: `ptzosd.bak-samecam` (project folder and /mnt/mtd/oem/bin). No restart needed.
 
 ## "Tracking is on" message (2026-12-22)
 While the selected camera is tracking it ignores moves and presets. A large see-through panel in the centre

@@ -2768,6 +2768,47 @@ static int menu_open(u32 yoff)
         }
     return solid >= 14;
 }
+/* CAM n / Mn for the camera that is already on screen: typing it again would close and reopen its video for nothing.
+ * 1 = camera n is selected, the screen program is connected to it (LastConnectDev), no menu is open and pictures are
+ * arriving; or it was chosen less than 4 s ago. In every other case (black or frozen picture) the caller types it as before. */
+static int on_screen(u32 n)
+{
+    char want[16], ip[17]; unsigned char rec[92];
+    u32 var[40], fix[17];
+    long f, a, r; int k, menu = 1;
+    if (!camera_ip(n, want) || !found_ip[0] || !cur_ip(ip) || !streq(ip, want)) return 0;
+    r = now_s() - mtime_of(SELFILE);    /* chosen moments ago: the switch (about 2 s) is still under way, don't restart it */
+    if (r >= 0 && r < 4) return 1;
+    f = sys(SYS_open, (long)LASTDEV, 0, 0, 0, 0, 0);
+    if (f < 0) return 0;
+    r = sys(SYS_read, f, (long)rec, sizeof(rec), 0, 0, 0);
+    sys(SYS_close, f, 0, 0, 0, 0, 0);
+    if (r != (long)sizeof(rec)) return 0;
+    for (k = 0; want[k] && rec[12 + k] == (unsigned char)want[k]; k++) ;
+    if (want[k] || rec[12 + k]) return 0;
+    f = sys(SYS_open, (long)"/dev/fb0", 2, 0, 0, 0, 0);
+    if (f < 0) return 0;
+    if (sys(SYS_ioctl, f, FBIOGET_VSCREENINFO, (long)var, 0, 0, 0) >= 0 && sys(SYS_ioctl, f, FBIOGET_FSCREENINFO, (long)fix, 0, 0, 0) >= 0 && var[6] == 32) {
+        unsigned char *m = (unsigned char *)sys(SYS_mmap2, 0, (long)fix[5], 3, 1, f, 0);
+        if ((unsigned long)m <= 0xfffff000UL) {
+            fb = m; pitch = fix[11];
+            menu = menu_open(var[5]);
+            sys(SYS_munmap, (long)m, (long)fix[5], 0, 0, 0, 0);
+            fb = 0;
+        }
+    }
+    sys(SYS_close, f, 0, 0, 0, 0, 0);
+    if (menu) return 0;
+    a = vid_count();
+    if (a < 0) return 0;
+    for (k = 0; k < 10; k++) {          /* pictures come 25-60 times a second */
+        msleep(40);
+        r = vid_count();
+        if (r < a) return 0;            /* stream closed or restarted meanwhile */
+        if (r >= a + 2) return 1;
+    }
+    return 0;
+}
 /* name pill repair: put the pill back and hide the screen program's own text on its line.
  * pill_guard runs between the main loop's checks (every 20 ms): while no camera is connected the screen
  * program rewrites its status line about every 0.8 s, and waiting 100 ms to repair it showed as a flash. */
@@ -3947,10 +3988,13 @@ int cmain(int argc, char **argv)
         if (n < 1 || n > 99) return 2;
         if (cam_missing((u32)n)) nocam = n;   /* nothing is typed: the picture stays on the camera it is on */
         else {
+            if (on_screen((u32)n)) { c = 1; logres("    already selected, not reloaded\n"); }
+            else {
             set_selected((u32)n);
             c = sys(SYS_fork, 0, 0, 0, 0, 0, 0);
             if (c == 0) sys(SYS_exit, select_camera(n), 0, 0, 0, 0, 0);
             if (c < 0) return select_camera(n);
+            }
             camnum = n;
             if (n > 9) { static char big[4]; big[utoa((u32)n, big)] = 0; c_label = "CAMERA"; c_big = big; }
         }

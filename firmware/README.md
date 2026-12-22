@@ -39,5 +39,5 @@ its original name then installed normally the same day, which confirms the file 
 Tested again 2026-12-22 (build md5 7afbc2c7852ffe5b188e7f54a1187600), installed by the user through the Upgrade page: all program and web
 files in place with the expected checksums, hook and badges running, camera list, patterns, presets and profiles unchanged (51 files).
 
-Rebuilt 2026-12-22 14:08 (md5 b2862d8263d63e4fcb640573e21b90d6) with the "Tracking is on" message. It passes `--check` and holds the files now
+Rebuilt 2026-12-22 (md5 bdc6aaf3ef4cefc7273f13a1a8dc0098) with the "Tracking is on" message and no video reload when the camera on screen is selected again. It passes `--check` and holds the files now
 running on the controller; this exact build has not been installed through the Upgrade page.
