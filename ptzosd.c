@@ -142,6 +142,10 @@ static void rrect(int x0, int y0, int w, int h, int r, u32 argb)
     for (y = 0; y < h; y++)
         for (x = 0; x < w; x++) {
             u32 *d;
+            if (y >= r && y < h - r && x0 >= 0 && y0 >= 0 && x0 + w <= W && y0 + h <= H && !(rr_blend && (argb >> 24) < 255)) {
+                for (d = &drawn[(y0 + y) * W + x0]; x < w; x++) *d++ = p;   /* a row without corners */
+                break;
+            }
             if (x0 + x < 0 || y0 + y < 0 || x0 + x >= W || y0 + y >= H) continue;
             c = corner_cov(x, y, w, h, r);
             if (!c) continue;
@@ -229,11 +233,13 @@ static int focus_run(const char *ip, int dir)
     return 0;
 }
 static int focuswatch;   /* FOCUS badge: stays while the key is held */
-static void paint(int on, int fail, int first)
+static u32 cur[WMAX * HMAX];
+static int taken;   /* the pixels of the badge before are still up: draw over them without a gap */
+static void blit(u32 level, int first);
+static void paint(int on, int fail, int first)   /* first: 1 = new on the screen, 2 = only draw it in memory */
 {
-    u32 x, y, bg, prev, soft = 0xffe6e9ee, white = 0xffffffff, track = 0x55ffffff;   /* soft: solid off-white */
-    static u32 old[WMAX * HMAX];
-    for (x = 0; x < W * H; x++) { old[x] = drawn[x]; drawn[x] = 0; }
+    u32 x, bg, soft = 0xffe6e9ee, white = 0xffffffff, track = 0x55ffffff;   /* soft: solid off-white */
+    for (x = 0; x < (u32)(W * H); x++) drawn[x] = 0;
     if (presetnum) bg = kind_color[callkind];
     else if (camnum) bg = C_BLUE;
     else if (fail) bg = C_RED;
@@ -326,15 +332,43 @@ static void paint(int on, int fail, int first)
         }
     }
 painted:
-    for (y = 0; y < H; y++)
-        for (x = 0; x < W; x++) {
-            if (!drawn[y * W + x]) continue;              /* outside the rounded badge */
-            prev = *at(x, y);
-            if (first) saved[y * W + x] = prev;
-            else if (prev != old[y * W + x]) continue;   /* UI drew here: leave it */
-            *at(x, y) = drawn[y * W + x];
-        }
+    if (first == 2) return;                               /* only prepare it */
+    blit(255, first);
 }
+/* put drawn[] on the screen at strength level (255 = solid); first: remember what is under it.
+ * cur[] = what we have on the screen; only pixels that change are touched (screen memory is slow to read). */
+static void blit(u32 level, int first)
+{
+    int x, y;
+    u32 i = 0, v;
+    for (y = 0; y < H; y++) {
+        volatile u32 *q = at(0, y);
+        for (x = 0; x < W; x++, i++) {
+            v = drawn[i];
+            if (first) {
+                cur[i] = 0;
+                if (!v) continue;                         /* outside the rounded badge */
+                saved[i] = q[x];
+            } else {
+                if (!v && !cur[i]) continue;
+                if (cur[i] && (level < 255 ? 0 : v == cur[i])) continue;
+                if (cur[i] && q[x] != cur[i]) { cur[i] = 0; continue; }   /* UI drew here: leave it */
+                if (!cur[i]) { if (!taken) continue; saved[i] = q[x]; }
+            }
+            if (!v) { q[x] = saved[i]; cur[i] = 0; continue; }
+            if (level < 255) v = over(saved[i], level, v);
+            q[x] = v; cur[i] = v;
+        }
+    }
+    taken = 0;
+}
+static void unpaint(void);
+/* a new badge comes in within about 20 ms, and goes out in two steps (the kernel's timer works in 10 ms steps) */
+static void fade_in(void)
+{
+    blit(140, 1); msleep(5); blit(255, 0);
+}
+static void fade_out(void) { blit(160, 0); msleep(5); blit(70, 0); msleep(5); unpaint(); }
 
 #define GRID "/mnt/mtd/oem/etc/ptzgrid.on"   /* kept across restarts (was /tmp/ptzgrid) */
 #define GRIDC 0xa0ffffff   /* framing grid colour */
@@ -345,7 +379,7 @@ static void unpaint(void)
     int gridoff = trkwarn && !exists(GRID);
     for (y = 0; y < H; y++)
         for (x = 0; x < W; x++)
-            if (drawn[y * W + x] && *at(x, y) == drawn[y * W + x])
+            if (cur[y * W + x] && *at(x, y) == cur[y * W + x])
                 *at(x, y) = (gridoff && saved[y * W + x] == GRIDC) ? 0 : saved[y * W + x];   /* grid switched off meanwhile */
 }
 static int exists(const char *p) { long f = sys(SYS_open, (long)p, 0, 0, 0, 0, 0); if (f < 0) return 0; sys(SYS_close, f, 0, 0, 0, 0, 0); return 1; }
@@ -2874,6 +2908,27 @@ static void prof_bar(u32 yoff)
     px = w;
     if (!go) on = 0;
 }
+static int mode_bits(void)   /* which mode banners are wanted: the loop wakes early when this changes */
+{
+    int i, b = 0;
+    static const char *const f[5] = { PAT_REC, PAT_ARM, PATROL_SET, PAT_PLAY, PROF_MODE };
+    for (i = 0; i < 5; i++) b |= exists(f[i]) << i;
+    for (i = 0; i < 4; i++) b |= exists(mode_files[i]) << (5 + i);
+    return b;
+}
+/* The controller program prints about 9 KB of debug text to the service port (/dev/ttyAMA0) at every camera change and
+ * waits for it: 0.8 s at 115200 baud. At 921600 a camera change is about 0.3 s faster. Back to 115200 at every start. */
+static void fast_console(void)
+{
+    u32 t[16];   /* struct termios: iflag, oflag, cflag, lflag, line, cc[19] = 36 bytes */
+    long f = sys(SYS_open, (long)"/dev/ttyAMA0", 2 | 0400 | 04000 /* RDWR|NOCTTY|NONBLOCK */, 0, 0, 0, 0);
+    if (f < 0) return;
+    if (sys(SYS_ioctl, f, 0x5401 /* TCGETS */, (long)t, 0, 0, 0) >= 0 && (t[2] & 0x100f) == 0x1002 /* B115200 */) {
+        t[2] = (t[2] & ~0x100fu) | 0x1007;   /* B921600 */
+        sys(SYS_ioctl, f, 0x5402 /* TCSETS */, (long)t, 0, 0, 0);
+    }
+    sys(SYS_close, f, 0, 0, 0, 0, 0);
+}
 static void dot_daemon(u32 xres, u32 yoff, u32 gyres)
 {
     u32 tick = 0;
@@ -2882,6 +2937,7 @@ static void dot_daemon(u32 xres, u32 yoff, u32 gyres)
     grid_build(xres, gyres);
     u32 dx = xres - 24 - LW, dy = yoff + 8, x, y, i;
     int shown = 0;
+    fast_console();
     for (i = 0; i < W * H; i++) drawn[i] = 0;
     rrect(0, 0, LW, LH, 17, C_RIM);
     rrect(2, 2, LW - 4, LH - 4, 15, C_GREEN);
@@ -3268,7 +3324,8 @@ static void dot_daemon(u32 xres, u32 yoff, u32 gyres)
         }
         {   /* banner and dot react within 0.1 s; the name pill is guarded every 20 ms in between */
             int w;
-            for (w = 0; w < 5; w++) { msleep(20); if (exists(MENU_GO)) break; pill_guard(yoff); prof_bar(yoff); }
+            int m0 = mode_bits();
+            for (w = 0; w < 5; w++) { msleep(20); if (exists(MENU_GO) || mode_bits() != m0) break; pill_guard(yoff); prof_bar(yoff); }
         }
     }
 }
@@ -3457,6 +3514,60 @@ static int hexval(char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && 
 /* ptzosd on|off <url>          show now, send url, red NO CAM if no answer
  * ptzosd on|off ok|fail [ms]   test: show a fixed badge
  * ptzosd probe */
+/* whose turn it is on the screen: pid of the newest badge */
+static u32 my_ticket;
+static void ticket(void)
+{
+    char tmp[32], *p = tmp; const char *b = NEXT "."; long f;
+    my_ticket = (u32)sys(SYS_getpid, 0, 0, 0, 0, 0, 0);
+    while (*b) *p++ = *b++;
+    p[utoa(my_ticket, p)] = 0;
+    f = sys(SYS_open, (long)tmp, 01 | 0100 | 01000, 0600, 0, 0, 0);
+    if (f < 0) return;
+    sys(SYS_write, f, (long)&my_ticket, 4, 0, 0, 0);
+    sys(SYS_close, f, 0, 0, 0, 0, 0);
+    sys(SYS_rename, (long)tmp, (long)NEXT, 0, 0, 0, 0);
+}
+static int newer(void)   /* 1 = a newer badge wants the screen */
+{
+    u32 v = 0; long r, f = sys(SYS_open, (long)NEXT, 0, 0, 0, 0, 0);
+    if (f < 0) return 0;
+    r = sys(SYS_read, f, (long)&v, 4, 0, 0, 0);
+    sys(SYS_close, f, 0, 0, 0, 0, 0);
+    return r == 4 ? v != my_ticket : 0;
+}
+static void ticket_done(void) { if (!newer()) sys(SYS_unlink, (long)NEXT, 0, 0, 0, 0, 0); }
+/* the badge on the screen stays up; what is under it goes to the next badge in a file. 0 = done */
+#define UNDER "/tmp/ptzosd.under"
+static int hand_over(void)
+{
+    u32 h[4], n = (u32)(W * H) * 4; int ok;
+    long f = sys(SYS_open, (long)UNDER, 01 | 0100 | 01000, 0600, 0, 0, 0);
+    if (f < 0) return 1;
+    h[0] = bx; h[1] = by; h[2] = (u32)W; h[3] = (u32)H;
+    ok = sys(SYS_write, f, (long)h, 16, 0, 0, 0) == 16 && sys(SYS_write, f, (long)saved, (long)n, 0, 0, 0) == (long)n &&
+         sys(SYS_write, f, (long)cur, (long)n, 0, 0, 0) == (long)n;
+    sys(SYS_close, f, 0, 0, 0, 0, 0);
+    if (!ok) sys(SYS_unlink, (long)UNDER, 0, 0, 0, 0, 0);
+    return !ok;
+}
+static void take_over(void)
+{
+    u32 h[4], n, i; int ok, w = W, hh = H; u32 x = bx, y = by;
+    long f = sys(SYS_open, (long)UNDER, 0, 0, 0, 0, 0);
+    if (f < 0) return;
+    ok = sys(SYS_read, f, (long)h, 16, 0, 0, 0) == 16 && h[2] <= WMAX && h[3] <= HMAX;
+    n = ok ? h[2] * h[3] * 4 : 0;
+    ok = ok && sys(SYS_read, f, (long)saved, (long)n, 0, 0, 0) == (long)n && sys(SYS_read, f, (long)cur, (long)n, 0, 0, 0) == (long)n;
+    sys(SYS_close, f, 0, 0, 0, 0, 0);
+    sys(SYS_unlink, (long)UNDER, 0, 0, 0, 0, 0);
+    if (!ok) { for (i = 0; i < WMAX * HMAX; i++) cur[i] = 0; return; }
+    if (h[0] == bx && h[1] == by && (int)h[2] == W && (int)h[3] == H) { taken = 1; return; }
+    bx = h[0]; by = h[1]; W = (int)h[2]; H = (int)h[3];   /* another size or place: take the old one away */
+    unpaint();
+    bx = x; by = y; W = w; H = hh;
+}
+
 int cmain(int argc, char **argv)
 {
     u32 var[40], fix[17];
@@ -3464,7 +3575,7 @@ int cmain(int argc, char **argv)
     long playpid = 0;
     int playseen = 0;
     u32 lastsi = 0, tstart;
-    u32 ms = 3000, len, t, until;
+    u32 ms = 3000, len, t, until, tstep = 16, tlast;
 
     if (argc < 2) { out("usage: ptzosd on|off <url>|ok|fail [ms] | cam <n> | dot | probe\n"); return 2; }
     /* camera list:  camlist | camsave <id|0> <ip> <port> <user> <pass|-> | camdel <id> */
@@ -3988,12 +4099,13 @@ int cmain(int argc, char **argv)
         if (n < 1 || n > 99) return 2;
         if (cam_missing((u32)n)) nocam = n;   /* nothing is typed: the picture stays on the camera it is on */
         else {
-            if (on_screen((u32)n)) { c = 1; logres("    already selected, not reloaded\n"); }
-            else {
-            set_selected((u32)n);
-            c = sys(SYS_fork, 0, 0, 0, 0, 0, 0);
-            if (c == 0) sys(SYS_exit, select_camera(n), 0, 0, 0, 0, 0);
-            if (c < 0) return select_camera(n);
+            c = sys(SYS_fork, 0, 0, 0, 0, 0, 0);   /* the badge does not wait for the check */
+            if (c <= 0) {
+                int rc = 0;
+                if (on_screen((u32)n)) logres("    already selected, not reloaded\n");
+                else { set_selected((u32)n); rc = select_camera(n); }
+                if (c == 0) sys(SYS_exit, rc, 0, 0, 0, 0, 0);
+                if (rc) return rc;
             }
             camnum = n;
             if (n > 9) { static char big[4]; big[utoa((u32)n, big)] = 0; c_label = "CAMERA"; c_big = big; }
@@ -4060,44 +4172,42 @@ int cmain(int argc, char **argv)
         done = 0; ms = 2000;
     }
 
-    /* Newest badge wins: ask any badge still showing to clear itself, then take over. */
-    {
-        long nf = sys(SYS_open, (long)NEXT, 01 | 0100, 0600, 0, 0, 0);
-        if (nf >= 0) sys(SYS_close, nf, 0, 0, 0, 0, 0);
-        for (i = 0; i < 150; i++) {
-            long lf = sys(SYS_open, (long)LOCK, 01 | 0100 | 0200 /* WRONLY|CREAT|EXCL */, 0600, 0, 0, 0);
-            if (lf >= 0) { sys(SYS_close, lf, 0, 0, 0, 0, 0); break; }
-            msleep(20);
-        }
-        /* No turn on screen within 3 s (many presses at once): do the work, draw nothing.
-         * Drawing anyway would let two badges save each other's pixels and leave pieces behind. */
-        if (i == 150) handed = 1;
-        sys(SYS_unlink, (long)NEXT, 0, 0, 0, 0, 0);
+    /* The newest badge wins: /tmp/ptzosd.next names it. A badge still showing hands the screen over, one still waiting
+     * gives up (it only does its work). The badge is drawn in memory first, so it is ready when its turn comes. */
+    ticket();
+    if (trkwarn && var[0] >= WMAX && var[1] >= HMAX) { W = WMAX; H = HMAX; }
+    paint(on, fail, 2);
+    handed = 1;
+    for (i = 0; i < 400; i++) {
+        long lf = sys(SYS_open, (long)LOCK, 01 | 0100 | 0200 /* WRONLY|CREAT|EXCL */, 0600, 0, 0, 0);
+        if (lf >= 0) { sys(SYS_close, lf, 0, 0, 0, 0, 0); handed = 0; break; }
+        if (newer()) break;
+        msleep(4);
     }
 
     fb = (unsigned char *)sys(SYS_mmap2, 0, (long)len, 3 /* RW */, 1 /* SHARED */, fd, 0);
     if ((unsigned long)fb > 0xfffff000UL) { out("mmap failed\n"); sys(SYS_unlink, (long)LOCK, 0, 0, 0, 0, 0); return 6; }
     bx = var[0] - W - 24;
     by = var[5] + 48;   /* visible page, below the tracking dot */
-    if (trkwarn && var[0] >= WMAX && var[1] >= HMAX) {   /* centred; beside the scene / profile list (x 24..524) while one is shown */
-        W = WMAX; H = HMAX;
+    if (trkwarn && W == WMAX) {   /* centred; beside the scene / profile list (x 24..524) while one is shown */
         bx = (exists(mode_files[3]) || exists(PROF_MODE)) && var[0] >= 528 + WMAX ? 528 : (var[0] - WMAX) >> 1;
         by = var[5] + ((var[1] - HMAX) >> 1);
     }
 
+    if (!handed) take_over();
     if ((profwatch || trkwarn) && menu_open(var[5])) {   /* a menu is on the screen: MENU is the menu's */
-        if (!handed) sys(SYS_unlink, (long)LOCK, 0, 0, 0, 0, 0);
+        if (!handed) { if (taken) unpaint(); sys(SYS_unlink, (long)LOCK, 0, 0, 0, 0, 0); }
         return 0;
     }
-    if (!handed) paint(on, fail, 1);
+    if (!handed) { if (taken) blit(255, 0); else fade_in(); }
 
-    /* Poll every 50 ms: camera answer, newer badge, timeout. A newer badge takes the screen at once,
+    /* Poll about every 15 ms (50 ms off screen): camera answer, newer badge, timeout. A newer badge takes the screen at once,
      * but this one keeps waiting (off screen) so every camera's result still reaches the log. */
     until = ms;
-    tstart = now_ms();
-    for (t = 0; t < until && (t < 10000 || progmode); t += 50) {
-        if (!handed && exists(NEXT)) {
-            unpaint();
+    tstart = tlast = now_ms();
+    for (t = 0; t < until && (t < 10000 || progmode); t += tstep) {
+        if (!handed && newer()) {
+            if (hand_over()) unpaint();
             sys(SYS_unlink, (long)LOCK, 0, 0, 0, 0, 0);
             handed = 1;
         }
@@ -4236,7 +4346,7 @@ int cmain(int argc, char **argv)
                 done = 1; alldone = 1; fail = allok < alltotal;
                 if (!handed) paint(on, fail, 0);
                 until = t + (fail ? 3000 : 1500);
-            } else if (t + 50 >= until) until += 50;
+            } else if (t + 100 >= until) until = t + 150;
         } else if (!done) {
             int st = 0;
             long r = sys(SYS_wait4, pid, (long)&st, 1 /* WNOHANG */, 0, 0, 0);
@@ -4251,17 +4361,20 @@ int cmain(int argc, char **argv)
                     if (!handed) paint(on, 1, 0);
                     until = t + 3000;
                 }
-            } else if (t + 50 >= until) {
-                until += 50;   /* keep waiting for wget (it times out at 3 s) */
+            } else if (t + 100 >= until) {
+                until = t + 150;   /* keep waiting for wget (it times out at 3 s) */
             }
         }
-        msleep(50);
+        msleep(handed ? 50 : 6);
+        tstep = now_ms() - tlast; tlast += tstep;
+        if (tstep > 300) tstep = 16;      /* the clock was set meanwhile */
     }
 
-    if (!handed) unpaint();
+    if (!handed) { if (newer()) { if (hand_over()) unpaint(); } else fade_out(); }
     sys(SYS_munmap, (long)fb, (long)len, 0, 0, 0, 0);
     sys(SYS_close, fd, 0, 0, 0, 0, 0);
     if (!handed) sys(SYS_unlink, (long)LOCK, 0, 0, 0, 0, 0);
+    ticket_done();
     return 0;
 }
 

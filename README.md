@@ -14,7 +14,7 @@ controller on a trusted network only.
 - Export your settings on the controller's own web page, and have the manufacturer's official v0.1.9 firmware file at hand: it is the way back if something goes wrong.
 - The controller restarts, so don't do this just before an event.
 - You need a Mac with Python 3, on the same network as the controller.
-- Download `ptz-controller-addons-v1.1.1.zip` from the [latest release](https://github.com/zacstudios/ptz-controller/releases/latest) and unzip it. If macOS blocks a `.command` file: System Settings > Privacy & Security > **Open Anyway**.
+- Download `ptz-controller-addons-v1.1.2.zip` from the [latest release](https://github.com/zacstudios/ptz-controller/releases/latest) and unzip it. If macOS blocks a `.command` file: System Settings > Privacy & Security > **Open Anyway**.
 
 **Way A: install from the Mac**
 1. Right-click **Check PTZ Controller.command** and choose **Open**.
@@ -732,6 +732,27 @@ The log line still shows the HTTP address (it names the camera); no fallback lin
 - Pressed again within 4 s of choosing it: nothing typed either, so quick repeats do not restart the switch.
 - Black or frozen picture: typed as before, so pressing the camera again still reloads the video.
 - Undo: `ptzosd.bak-samecam` (project folder and /mnt/mtd/oem/bin). No restart needed.
+
+## Faster camera change (2026-12-22)
+- `keyboard` prints about 9.3 KB of debug text to the service port (console, /dev/ttyAMA0) at every camera change and waits for it:
+  0.8 s at 115200 baud. The overlay daemon now sets the port to 921600 when it starts (`fast_console`; `keyboard` itself is not
+  changed). Typical change, press to new picture: 1.2 s -> 0.9 s. A serial terminal needs 921600 once the overlay runs; the boot
+  loader and start-up are still 115200.
+- About one change in four takes 1 s longer, before and after this: `keyboard` misses the camera's first keyframe and waits for the next
+  (GOP 60 at 60 fps = 1 s). A GOP of 30 in the cameras should halve that wait; not tried.
+- Tried, no gain: shorter key timing for CAM n ENTER. The old picture closes about 0.5 s after the press either way.
+- Two cameras open at once: `keyboard` opens one stream only, and one 1080p camera already uses 100 of 126 MB video memory.
+- Undo: `ptzosd.bak-switchspeed` (project folder and /mnt/mtd/oem/bin), then restart the controller.
+
+## Smoother badges (2026-12-22)
+- A badge is drawn in memory before it asks for the screen. The one showing hands over what is under it (`/tmp/ptzosd.under`) and
+  stays up until the new one covers it: no empty gap (was 10-40 ms). `/tmp/ptzosd.next` now holds the pid of the newest badge; older
+  ones still waiting give up (before, a third quick press could wait 1.5 s because its request was deleted).
+- Fade in (about 20 ms) and out (about 40 ms). Hold bars move every 20 ms (was 70). Only changed pixels are written (`blit`, `cur[]`).
+- CAMERA n badge: the "already on screen" check now runs in the child, so the badge does not wait for it (18 ms, was 69).
+- Mode banners (PRESET MODE ...): the overlay loop wakes when a mode file changes (`mode_bits`), 50-100 ms after the press.
+- Measured by sampling the screen memory; no pixels left behind after quick presses, the large message and camera changes.
+- Undo: `ptzosd.bak-smooth` (project folder and /mnt/mtd/oem/bin), then restart the overlay.
 
 ## "Tracking is on" message (2026-12-22)
 While the selected camera is tracking it ignores moves and presets. A large see-through panel in the centre

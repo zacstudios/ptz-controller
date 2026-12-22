@@ -268,7 +268,7 @@ case "$QUERY_STRING" in
     done < /mnt/mtd/oem/etc/ptzpat/scenes.txt
     printf ']}'; exit 0 ;;
   action=scenesave)
-    # POST n=1-12&name=Sermon+Time&steps=192.168.0.57:1-192.168.0.58:3 (empty steps = delete)
+    # POST n=1-12&name=Sermon+Time&steps=192.0.2.11:1-192.0.2.12:3 (empty steps = delete)
     printf 'Content-Type: application/json\r\nCache-Control: no-store\r\n\r\n'
     [ "$REQUEST_METHOD" = POST ] && [ -n "$CONTENT_LENGTH" ] && [ "$CONTENT_LENGTH" -le 600 ] 2>/dev/null || { printf '{"ok":false,"error":"bad request"}'; exit 0; }
     body="&$(head -c "$CONTENT_LENGTH")"
