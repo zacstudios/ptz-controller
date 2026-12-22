@@ -23,6 +23,9 @@ File layout (little-endian):
   0x2b0  512 x 44-byte records: u32 folder index, name[32], u32 offset, u32 size
   0x5ab0 file data, back to back; offsets are from the start of the file
 
+This script needs the manufacturer's files from the project folder. Without them, use
+controller-backup/ptz-tracking-source/make_firmware.py, which reads them from your own controller.
+
 Usage:  python3 build_csf.py            -> writes S3_v0.1.9_240722_MGC.csf next to this script
         python3 build_csf.py --check X  -> lists and checks any .csf (also the vendor one)
 """
@@ -65,11 +68,11 @@ def md5(b):
     return hashlib.md5(b).hexdigest()
 
 
-def build(out):
+def pack(items):
+    """items: (folder, name, bytes) in order -> the .csf as bytes. Also used by make_firmware.py."""
     dirs = [""]
     entries = []
-    for folder, name, path in FILES:
-        data = b"S3" if path is None else open(path, "rb").read()
+    for folder, name, data in items:
         assert len(name) < 32 and len(folder) < 32, name
         if folder not in dirs:
             dirs.append(folder)
@@ -77,7 +80,7 @@ def build(out):
     assert len(dirs) <= DIR_MAX and len(entries) <= FILE_MAX
 
     data_by = {(dirs[d], n): b for d, n, b in entries}
-    assert md5(data_by[("file\\bin\\", "qt")]) == QT_PTZ_MD5, "qt-ptz is not the patched v0.1.9 qt"
+    assert md5(data_by[("file\\bin\\", "qt")]) == QT_PTZ_MD5, "qt is not the patched v0.1.9 qt"
     assert md5(data_by[("file\\bin\\", "qt.orig")]) == QT_ORIG_MD5, "qt.orig is not the original v0.1.9 qt"
 
     hdr = bytearray(DATA_START)
@@ -95,7 +98,11 @@ def build(out):
         struct.pack_into("<II", hdr, o + 36, off, len(b))
         body += b
         off += len(b)
-    blob = bytes(hdr) + bytes(body)
+    return bytes(hdr) + bytes(body)
+
+
+def build(out):
+    blob = pack([(folder, name, b"S3" if path is None else open(path, "rb").read()) for folder, name, path in FILES])
     open(out, "wb").write(blob)
     return blob
 

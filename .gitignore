@@ -41,11 +41,13 @@
 /controller-backup/README.md
 !/controller-backup/RESTORE.md
 !/controller-backup/Check PTZ Controller.command
+!/controller-backup/Make Firmware File.command
 !/controller-backup/boot-screen/
 !/controller-backup/boot-screen/bootLogo.jpg
 !/controller-backup/ptz-tracking-source/
 /controller-backup/ptz-tracking-source/*
 !/controller-backup/ptz-tracking-source/reinstall.py
+!/controller-backup/ptz-tracking-source/make_firmware.py
 !/controller-backup/ptz-tracking-source/ptzosd
 !/controller-backup/ptz-tracking-source/libptzkeys-qt.so.5
 !/controller-backup/ptz-tracking-source/web/

@@ -10,17 +10,25 @@ controller on a trusted network only.
 ## Install
 
 **Before you start**
-- Only for the YCS-31DP (S3) on firmware **v0.1.9_240722**. The installer changes nothing on any other version.
+- Only for the YCS-31DP (S3) on firmware **v0.1.9_240722**. Both ways below stop on any other version.
 - Export your settings on the controller's own web page, and have the manufacturer's official v0.1.9 firmware file at hand: it is the way back if something goes wrong.
 - The controller restarts, so don't do this just before an event.
-- This is an add-on installer, not a firmware file. Don't use it on the controller's Upgrade page.
+- You need a Mac with Python 3, on the same network as the controller.
+- Download `ptz-controller-addons-v1.1.0.zip` from the [latest release](https://github.com/zacstudios/ptz-controller/releases/latest) and unzip it. If macOS blocks a `.command` file: System Settings > Privacy & Security > **Open Anyway**.
 
-**Steps** (a Mac with Python 3, on the same network as the controller)
-1. Download `ptz-controller-addons-v1.0.0.zip` from the [latest release](https://github.com/zacstudios/ptz-controller/releases/latest) and unzip it.
-2. Right-click **Check PTZ Controller.command** and choose **Open**. If macOS blocks it: System Settings > Privacy & Security > **Open Anyway**.
-3. Type the controller's address. It is on the controller under MENU, Network Set.
-4. It lists what is missing. Answer `y` to install, and keep the power on until it says "All done."
-5. Open `http://<controller address>/` on a phone or laptop for the web page.
+**Way A: install from the Mac**
+1. Right-click **Check PTZ Controller.command** and choose **Open**.
+2. Type the controller's address. It is on the controller under MENU, Network Set.
+3. It lists what is missing. Answer `y` to install, and keep the power on until it says "All done."
+
+**Way B: make a firmware file and load it yourself**
+1. Right-click **Make Firmware File.command**, choose **Open** and type the address. It copies the original files from your controller, changes nothing on it, and makes `S3_v0.1.9_240722_MGC.csf`.
+2. On the controller's web page (`http://<controller address>/`, or `/factory.html` if the add-ons are already on it) choose **Upgrade** and pick that file. Keep the file name exactly as it is: a space in it makes the upgrade fail.
+3. Keep the power on while the controller restarts.
+
+The file from way B holds the manufacturer's software, so keep it for your own controllers and don't share it. Unlike way A, it does not make a factory reset keep the controller's MAC address.
+
+Afterwards, open `http://<controller address>/` on a phone or laptop for the web page.
 
 **Undo:** the steps are in `START HERE.txt` inside the ZIP.
 
@@ -36,7 +44,8 @@ controller on a trusted network only.
 | `ptzkeys.c` | button and joystick hook loaded by the controller's screen program |
 | `webui/` | web page and its CGI script |
 | `badges/`, `bootlogo/`, `guide/` | letters, boot screen, quick guide |
-| `firmware/build_csf.py` | builds the upgrade file |
+| `controller-backup/ptz-tracking-source/make_firmware.py` | makes the upgrade file from your own controller's original files |
+| `firmware/build_csf.py` | the upgrade file format: packing and checking |
 | `controller-backup/` | checker / installer (`Check PTZ Controller.command`) and restore notes |
 
 **Not in this repository** (see `.gitignore`, an allow list): settings backups, camera databases and the restore ZIP, which hold the camera
