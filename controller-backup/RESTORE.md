@@ -101,7 +101,10 @@ After installing it, still run "Check PTZ Controller.command" once (real MAC on 
 restore point).
 
 ## Backups made on 2026-12-22
-- `settings-backup-2026-12-22-1347-production.tgz`: **the newest, use this one.** Production state after the test leftovers were cleared: 20 learnt presets
+- `settings-backup-2026-12-22-2320.tgz`: **the newest, use this one.** Like the next one, plus the vision mixer address and live protection.
+- `settings-backup-2026-12-22-2254.tgz`: 20 learnt presets (10 per camera), the re-recorded Audience Camera Pattern 1 and
+  its new Patrol 1. No location profiles. The same content is on the controller (Settings > Backup > Save on Controller).
+- `settings-backup-2026-12-22-1347-production.tgz`: production state after the test leftovers were cleared: 20 learnt presets
   (10 per camera), Pattern 1 and Patrol 1 per camera. No location profiles (none were saved at the time).
 - `settings-backup-2026-12-22-1346-before-cleanup.tgz`: the same, just before the clean-up.
 - `settings-backup-2026-12-22-1230.tgz`: only 3 learnt presets, but has the old Profile 1 and 2. As below, plus location profiles 1 and 2 and the

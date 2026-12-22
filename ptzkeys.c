@@ -517,6 +517,7 @@ static int prl_key(int key, int digit)
 /* Joystick speed scaled by zoom: ptzosd's lens poller writes /tmp/ptzspeed (100 at wide .. 30 at full tele,
  * 100 if switched off). Pan speed is the high nibble of the speed byte, tilt the low nibble (seen in
  * recorded frames: left 10..50, up 01..03). Read at most every 0.3 s. */
+#define LIVE_FILE "/tmp/ptzlive"   /* made by ptzosd while the selected camera is live */
 static int speed_pct = 100;
 static unsigned int speed_t;
 static unsigned char js_new;   /* replacement speed byte for the frame just completed */
@@ -532,6 +533,8 @@ static void speed_load(void)
     close(fd);
     for (i = 0; i < n && b[i] >= '0' && b[i] <= '9'; i++) v = v * 10 + (b[i] - '0');
     speed_pct = (v >= 10 && v <= 100) ? v : 100;
+    /* live on the vision mixer: at most 60 % of that. Never while a pattern plays or is recorded, it would end elsewhere */
+    if (pat_state != 2 && is_there(LIVE_FILE) && !is_there(PAT_PLAY)) speed_pct = (speed_pct * 154) >> 8;
 }
 static unsigned char scale_nib(unsigned char n)
 {
@@ -679,6 +682,14 @@ static int feed(unsigned char c)
                     set_entry = -1; cam_entry = -1;
                     menu_tap = 1; touch(MENU_HOLD);
                     run_simple("profhold");
+                    key_down[key] = 1; blocked[key] = 1;
+                    return key | 0x100;
+                }
+                if (key == 0x1a && !pat_state && !prl_state && is_there(LIVE_FILE)) {   /* CALL HOME on a live camera: ptzosd asks first */
+                    if (call_mode) set_call_mode(0);
+                    if (cam_entry >= 0) corner_end();
+                    set_entry = -1; cam_entry = -1;
+                    run_simple("homelive");
                     key_down[key] = 1; blocked[key] = 1;
                     return key | 0x100;
                 }

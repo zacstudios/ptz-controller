@@ -1,7 +1,7 @@
 # MGC Studio – PTZ Controller (YCS-31DP / S3) add-ons
 
 Add-ons for the Zowietek/SMTAV YCS-31DP ("S3") PTZ joystick controller, firmware v0.1.9_240722: on-screen badges and lens display,
-auto-tracking on F1/F2, preset / patrol / pattern / scene modes, location profiles, and a web page for phones and laptops.
+auto-tracking on F1/F2, preset / patrol / pattern / scene modes, location profiles, live protection with an OSEE GoStream vision mixer, and a web page for phones and laptops.
 Unofficial: not made, supported or endorsed by the manufacturer. Use at your own risk and keep a backup of the controller first. Keep the
 controller on a trusted network only.
 
@@ -14,7 +14,7 @@ controller on a trusted network only.
 - Export your settings on the controller's own web page, and have the manufacturer's official v0.1.9 firmware file at hand: it is the way back if something goes wrong.
 - The controller restarts, so don't do this just before an event.
 - You need a Mac with Python 3, on the same network as the controller.
-- Download `ptz-controller-addons-v1.1.4.zip` from the [latest release](https://github.com/zacstudios/ptz-controller/releases/latest) and unzip it. If macOS blocks a `.command` file: System Settings > Privacy & Security > **Open Anyway**.
+- Download `ptz-controller-addons-v1.1.5.zip` from the [latest release](https://github.com/zacstudios/ptz-controller/releases/latest) and unzip it. If macOS blocks a `.command` file: System Settings > Privacy & Security > **Open Anyway**.
 
 **Way A: install from the Mac**
 1. Right-click **Check PTZ Controller.command** and choose **Open**.
@@ -834,3 +834,22 @@ off" (3.5 s; not over an open menu; moved right, x 528, while the scene or profi
 - Undo: `.bak-corner` files (ptzosd in bin, libptzkeys-qt.so.5 in lib), then restart qt.
 - No connection: the camera name panel also shows the camera's IP on the red tag ("No connection  10.0.0.12"); otherwise the IP stays
   hidden. Test build: `-DTEST_NOCON` pretends that no camera answers. Undo: `ptzosd.bak-ip`.
+
+## Live protection with a vision mixer (2026-12-22)
+- For an OSEE GoStream (tested with a Duet 8 ISO, firmware 2.1.0) that receives the cameras over NDI. Set its address on the web page:
+  Live tab, Vision Mixer (`/mnt/mtd/oem/etc/ptzswitch`). Without that file everything here is off.
+- `tally_run`, a child of ptzosd's banner process, keeps one connection to TCP port 19010 and sends only `get` requests, once a second:
+  `pgmTally`, `pvwTally`, `multiSourceWindowSource`, and every 10 s `ndiSource` 0..3. Changes also arrive by themselves. NDI input n is
+  source 4001 + n and names the camera's IP, so cameras are matched by address. Result: `/tmp/ptztally` (`t <uptime>`, `<ip> <L|P|S>`);
+  older than 5 s counts as no answer.
+- If the mixer does not answer for about 20 s, port 19010 is looked for on the camera's /24 network, then every 5 min. A new
+  address is saved. (Not tested on a real address change yet.)
+- Camera name panel: LIVE, PREVIEW, STANDBY or NO TALLY tag. Red 8 px frame while the selected camera is live (`frame_tick`), drawn only
+  over see-through and grid pixels.
+- Live camera: preset, patrol, pattern, scene (any camera in it) and CALL HOME are held back until the same key comes again within 3 s
+  (`live_gate`). CALL HOME is caught in the hook (`ptzkeys.c`) and typed by `ptzosd homelive`. The joystick runs at 60 % (`/tmp/ptzlive`),
+  not while a pattern plays or is recorded.
+- Web page: same tag; the server answers `"live":true` until the request comes with `&live=1`. "Live Protection" off
+  (`/mnt/mtd/oem/etc/ptzlive.off`) keeps the tag and frame and holds nothing back.
+- Both settings are in the backup file and the restore point (`mixer`), not in location profiles.
+- Undo: `.bak-live` files (ptzosd in bin, libptzkeys-qt.so.5 in lib, web files in `/mnt/mtd/oem/etc/bak-live`), then restart qt.

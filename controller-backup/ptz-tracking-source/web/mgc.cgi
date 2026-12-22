@@ -39,6 +39,15 @@ zs_save() { if [ -f /mnt/mtd/oem/etc/ptzzoomspeed.off ]; then echo 0; else echo 
 zs_get() { zs=''; [ ! -f "$1/zoomspeed" ] || read -r zs < "$1/zoomspeed"; }
 zs_set() { case "$zs" in 1) rm -f /mnt/mtd/oem/etc/ptzzoomspeed.off ;; 0) touch /mnt/mtd/oem/etc/ptzzoomspeed.off ;; esac; }
 
+# vision mixer in a backup or restore point: a file "mixer" = "<address or -> <live protection 1|0>".
+# Older copies do not have it: the setting stays as it is then. Not in the location profiles.
+mx_save() { m=-; [ ! -f /mnt/mtd/oem/etc/ptzswitch ] || read -r m < /mnt/mtd/oem/etc/ptzswitch; if [ -f /mnt/mtd/oem/etc/ptzlive.off ]; then echo "${m:--} 0"; else echo "${m:--} 1"; fi > "$1/mixer"; }
+mx_set() {
+  [ -f "$1/mixer" ] || return 0; read -r m g < "$1/mixer"
+  case "$m" in -) rm -f /mnt/mtd/oem/etc/ptzswitch ;; ''|*[!0-9.]*) return 0 ;; *.*.*.*) echo "$m" > /mnt/mtd/oem/etc/ptzswitch ;; esac
+  case "$g" in 1) rm -f /mnt/mtd/oem/etc/ptzlive.off ;; 0) touch /mnt/mtd/oem/etc/ptzlive.off ;; esac
+}
+
 # ---- location profiles: PROF/<n>/{name,cams,pat/*,lens.off,grid.on,zoomspeed}, PROF/active; <0> = before the last switch ----
 PROF=/mnt/mtd/oem/etc/ptzprof; PAT=/mnt/mtd/oem/etc/ptzpat
 prof_cams() {   # id|ip|name of the cameras in the list now
@@ -93,6 +102,24 @@ prof_json() {   # prof_json <pat folder> <cams file>: "cams":[{"id","ip","name",
   sc=$(grep -c '|' "$1/scenes.txt" 2>/dev/null)
   printf '],"moves":%s,"scenes":%s' "$(ls "$1" 2>/dev/null | grep -c -E '_[0-9]+\.rec$|_patrol[0-9]+\.txt$')" "${sc:-0}"
 }
+
+# live status from the vision mixer (written by ptzosd): L live, P preview, S standby, U no answer, empty = no mixer set up
+SWCONF=/mnt/mtd/oem/etc/ptzswitch
+tally_of() {
+  tl=''; [ -f $SWCONF ] || return 0
+  tl=U; [ -f /tmp/ptztally ] || return 0
+  { read -r a b; read -r u c < /proc/uptime; u=${u%%.*}
+    case "$a$b" in t[0-9]*) ;; *) return 0 ;; esac
+    [ $((u - b)) -le 5 ] || return 0
+    while read -r a b; do
+      [ "$a" = "$1" ] || continue
+      case "$tl$b" in UL|UP|US|SL|SP|PL) tl=$b ;; esac
+    done; } < /tmp/ptztally
+}
+live_on() { [ -f /mnt/mtd/oem/etc/ptzlive.off ] && return 1; tally_of "$1"; [ "$tl" = L ]; }
+LIVEMSG='{"ok":false,"live":true,"error":"This camera is live. Reload the page to move it."}'
+# "&live=1" at the end: the page asked, and the answer was to move the live camera
+golive=0; case "$QUERY_STRING" in *\&live=1) golive=1; QUERY_STRING=${QUERY_STRING%&live=1} ;; esac
 
 case "$QUERY_STRING" in
   action=on|action=off)
@@ -214,6 +241,22 @@ case "$QUERY_STRING" in
     if [ "$v" = 1 ]; then rm -f /mnt/mtd/oem/etc/ptzzoomspeed.off; else touch /mnt/mtd/oem/etc/ptzzoomspeed.off; fi
     echo "SLOWER PAN WHEN ZOOMED $([ "$v" = 1 ] && echo on || echo off) (web)" >> /tmp/ptzkeys.log
     printf '{"ok":true}'; exit 0 ;;
+  action=liveguard\&on=[01])
+    v=${QUERY_STRING##*=}
+    printf 'Content-Type: application/json\r\nCache-Control: no-store\r\n\r\n'
+    if [ "$v" = 1 ]; then rm -f /mnt/mtd/oem/etc/ptzlive.off; else touch /mnt/mtd/oem/etc/ptzlive.off; fi
+    echo "LIVE PROTECTION $([ "$v" = 1 ] && echo on || echo off) (web)" >> /tmp/ptzkeys.log
+    printf '{"ok":true}'; exit 0 ;;
+  action=switcher\&ip=*)
+    # address of the vision mixer (OSEE GoStream); empty = none
+    v=${QUERY_STRING#action=switcher&ip=}
+    printf 'Content-Type: application/json\r\nCache-Control: no-store\r\n\r\n'
+    if [ -z "$v" ]; then rm -f $SWCONF; echo "SWITCHER removed (web)" >> /tmp/ptzkeys.log
+    else
+      echo "$v" | grep -q -E '^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(\.|$)){4}$' || { printf '{"ok":false,"error":"That is not an address"}'; exit 0; }
+      echo "$v" > $SWCONF.new && mv $SWCONF.new $SWCONF; echo "SWITCHER set (web)" >> /tmp/ptzkeys.log
+    fi
+    printf '{"ok":true}'; exit 0 ;;
   action=grid\&on=[01]|action=lensdisp\&on=[01])
     v=${QUERY_STRING##*=}
     printf 'Content-Type: application/json\r\nCache-Control: no-store\r\n\r\n'
@@ -229,6 +272,7 @@ case "$QUERY_STRING" in
     printf 'Content-Type: application/json\r\nCache-Control: no-store\r\n\r\n'
     case "$p" in ''|*[!0-9]*) printf '{"ok":false,"error":"bad preset"}'; exit 0 ;; esac
     if [ "$p" -lt 1 ] || [ "$p" -gt 255 ]; then printf '{"ok":false,"error":"presets are 1 to 255"}'; exit 0; fi
+    if [ $golive = 0 ] && live_on "$(cam_ip)"; then printf '%s' "$LIVEMSG"; exit 0; fi
     "$OSD" goto "$p" </dev/null >/dev/null 2>&1 &
     if tracking_on "$(cam_ip)"; then printf '{"ok":true,"tracking":true}'; else printf '{"ok":true}'; fi; exit 0 ;;
   action=focusauto|action=irisauto)
@@ -247,6 +291,7 @@ case "$QUERY_STRING" in
     case "$n" in [1-9]|10) ;; *) printf '{"ok":false,"error":"number must be 1 to 10"}'; exit 0 ;; esac
     case "$kind" in patrol) key=0a ;; pattern) key=12 ;; *) printf '{"ok":false,"error":"bad kind"}'; exit 0 ;; esac
     if tracking_on "$(cam_ip)"; then printf '{"ok":false,"error":"Tracking is on. Turn it off to play a %s."}' "$kind"; exit 0; fi
+    if [ $golive = 0 ] && live_on "$(cam_ip)"; then printf '%s' "$LIVEMSG"; exit 0; fi
     echo "$(echo $kind | tr a-z A-Z) $n (web)" >> /tmp/ptzkeys.log
     "$OSD" "$kind" "$n" "$key" 24 </dev/null >/dev/null 2>&1 &
     sleep 1; [ "$loop" = 1 ] && touch /tmp/ptzpatloop
@@ -295,6 +340,7 @@ case "$QUERY_STRING" in
     case "$n" in [1-9]|1[0-2]) ;; *) printf '{"ok":false,"error":"bad scene"}'; exit 0 ;; esac
     line=$(grep "^$n|" /mnt/mtd/oem/etc/ptzpat/scenes.txt 2>/dev/null | head -1)
     [ -n "$line" ] || { printf '{"ok":false,"error":"no such scene"}'; exit 0; }
+    if [ $golive = 0 ]; then for t in ${line##*|}; do live_on "${t%%:*}" && { printf '%s' "$LIVEMSG"; exit 0; }; done; fi
     "$OSD" playstop 2>/dev/null
     c=0; k=0
     for t in ${line##*|}; do
@@ -513,13 +559,13 @@ case "$QUERY_STRING" in
     cp /mnt/mtd/oem/etc/ptzpat/* /tmp/mgcbk/ptzpat/ 2>/dev/null
     [ -f /mnt/mtd/oem/etc/ptzlens.off ] && touch /tmp/mgcbk/lens.off
     [ -f /mnt/mtd/oem/etc/ptzgrid.on ] && touch /tmp/mgcbk/grid.on
-    zs_save /tmp/mgcbk
+    zs_save /tmp/mgcbk; mx_save /tmp/mgcbk
     for i in 0 1 2 3 4 5 6 7 8; do [ -f $PROF/$i/name ] && mkdir -p /tmp/mgcbk/ptzprof && cp -r $PROF/$i /tmp/mgcbk/ptzprof/; done   # location profiles
     [ -d /tmp/mgcbk/ptzprof ] && for f in active cams; do [ ! -f $PROF/$f ] || cp $PROF/$f /tmp/mgcbk/ptzprof/; done
     { echo "MGC-PTZ-BACKUP 1"; echo "boot $(cat /mnt/mtd/param/ptzboot.count 2>/dev/null)"; echo "cams $("$OSD" camlist 2>/dev/null | grep -c '|')"; } > /tmp/mgcbk/info
     printf 'Content-Type: application/gzip\r\nContent-Disposition: attachment; filename="ptz-controller-backup.tgz"\r\nCache-Control: no-store\r\n\r\n'
     extra=''; [ -f /tmp/mgcbk/lens.off ] && extra=lens.off; [ -f /tmp/mgcbk/grid.on ] && extra="$extra grid.on"; [ -d /tmp/mgcbk/ptzprof ] && extra="$extra ptzprof"
-    (cd /tmp/mgcbk && tar czf - info zoomspeed config ptzpat $extra) 2>/dev/null
+    (cd /tmp/mgcbk && tar czf - info zoomspeed mixer config ptzpat $extra) 2>/dev/null
     rm -rf /tmp/mgcbk
     echo "BACKUP downloaded (web)" >> /tmp/ptzkeys.log
     exit 0 ;;
@@ -529,7 +575,7 @@ case "$QUERY_STRING" in
     rm -rf /tmp/mgcup /tmp/mgcup.tgz; mkdir -p /tmp/mgcup
     head -c "$CONTENT_LENGTH" > /tmp/mgcup.tgz
     # only our own plain file names: no absolute paths, no .., nothing else
-    bad=$(tar tzf /tmp/mgcup.tgz 2>/dev/null | grep -v -E '^(info|lens\.off|grid\.on|zoomspeed|config/?|config/(config\.xml|devices\.db|LastConnectDev)|ptzpat/?|ptzpat/[A-Za-z0-9._-]+|ptzprof/?|ptzprof/(active|cams)|ptzprof/[0-8]/?|ptzprof/[0-8]/(name|cams|lens\.off|grid\.on|zoomspeed|pat/?|pat/[A-Za-z0-9._-]+))$' | head -1)
+    bad=$(tar tzf /tmp/mgcup.tgz 2>/dev/null | grep -v -E '^(info|mixer|lens\.off|grid\.on|zoomspeed|config/?|config/(config\.xml|devices\.db|LastConnectDev)|ptzpat/?|ptzpat/[A-Za-z0-9._-]+|ptzprof/?|ptzprof/(active|cams)|ptzprof/[0-8]/?|ptzprof/[0-8]/(name|cams|lens\.off|grid\.on|zoomspeed|pat/?|pat/[A-Za-z0-9._-]+))$' | head -1)
     if ! tar tzf /tmp/mgcup.tgz >/dev/null 2>&1 || [ -n "$bad" ]; then rm -rf /tmp/mgcup /tmp/mgcup.tgz; printf '{"ok":false,"error":"not a PTZ controller backup"}'; exit 0; fi
     (cd /tmp/mgcup && tar xzf /tmp/mgcup.tgz) 2>/dev/null
     if ! { [ "$(head -1 /tmp/mgcup/info 2>/dev/null)" = "MGC-PTZ-BACKUP 1" ] && [ -s /tmp/mgcup/config/config.xml ] && [ -s /tmp/mgcup/config/devices.db ] && \
@@ -545,7 +591,7 @@ case "$QUERY_STRING" in
     else rm -f /mnt/mtd/oem/etc/ptzprof/cams; fi
     if [ -f /tmp/mgcup/lens.off ]; then touch /mnt/mtd/oem/etc/ptzlens.off; else rm -f /mnt/mtd/oem/etc/ptzlens.off; fi
     if [ -f /tmp/mgcup/grid.on ]; then touch /mnt/mtd/oem/etc/ptzgrid.on; else rm -f /mnt/mtd/oem/etc/ptzgrid.on; fi
-    zs_get /tmp/mgcup; zs_set
+    zs_get /tmp/mgcup; zs_set; mx_set /tmp/mgcup
     cp /tmp/mgcup/config/devices.db /mnt/mtd/param/config/devices.db.new && mv /mnt/mtd/param/config/devices.db.new /mnt/mtd/param/config/devices.db && \
     cp /tmp/mgcup/config/config.xml /mnt/mtd/param/config/config.xml.new && mv /mnt/mtd/param/config/config.xml.new /mnt/mtd/param/config/config.xml
     [ -f /tmp/mgcup/config/LastConnectDev ] && cp /tmp/mgcup/config/LastConnectDev /mnt/mtd/param/config/LastConnectDev
@@ -604,7 +650,7 @@ case "$QUERY_STRING" in
         echo "disp='1'"; } > $B.new/info   # disp: this copy also holds the lens display and grid switches
       [ ! -f /mnt/mtd/oem/etc/ptzlens.off ] || touch $B.new/lens.off
       [ ! -f /mnt/mtd/oem/etc/ptzgrid.on ] || touch $B.new/grid.on
-      zs_save $B.new
+      zs_save $B.new; mx_save $B.new
       [ -f $B/default-config.xml.orig ] && cp $B/default-config.xml.orig $B.new/
       mkdir -p $B.new/ptzpat && cp /mnt/mtd/oem/etc/ptzpat/* $B.new/ptzpat/ 2>/dev/null   # patrols, patterns, preset positions
       rm -rf $B.old; { [ ! -d $B ] || mv $B $B.old; } && mv $B.new $B && rm -rf $B.old && sync
@@ -626,7 +672,7 @@ case "$QUERY_STRING" in
       if [ -f $B/lens.off ]; then touch /mnt/mtd/oem/etc/ptzlens.off; else rm -f /mnt/mtd/oem/etc/ptzlens.off; fi
       if [ -f $B/grid.on ]; then touch /mnt/mtd/oem/etc/ptzgrid.on; else rm -f /mnt/mtd/oem/etc/ptzgrid.on; fi
     fi
-    zs_get $B; zs_set
+    zs_get $B; zs_set; mx_set $B
     sync
     echo "RESTORE settings (web), restarting" >> /tmp/ptzkeys.log
     echo "boot $(cat /mnt/mtd/param/ptzboot.count 2>/dev/null): settings restored from restore point (web)" >> /mnt/mtd/param/ptzcrash.log
@@ -656,6 +702,8 @@ printf 'Content-Type: application/json\r\nCache-Control: no-store\r\n\r\n'
 printf '{"camera":"%s","tracking":"%s","uptime":%s,"time":%s,"playing":"%s","looping":%s,' "$ip" "$track" "${up:-0}" "$(date +%s)" "$pl" "$(tf /tmp/ptzpatloop)"
 printf '"grid":%s,"lensdisp":%s,"zoomspeed":%s,"speedpct":%s' "$(tf /mnt/mtd/oem/etc/ptzgrid.on)" "$([ -f /mnt/mtd/oem/etc/ptzlens.off ] && echo false || echo true)" \
   "$([ -f /mnt/mtd/oem/etc/ptzzoomspeed.off ] && echo false || echo true)" "$sp"
+tally_of "$ip"
+printf ',"tally":"%s","liveguard":%s,"switcher":"%s"' "$tl" "$([ -f /mnt/mtd/oem/etc/ptzlive.off ] && echo false || echo true)" "$(rd $SWCONF)"
 # every camera's tracking state (written by the overlay's 2 s poll): [{"id":1,"ip":"...","t":"on|off|none"}];
 # empty when the poll has not run for 8 s
 printf ',"tracks":['
