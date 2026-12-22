@@ -5,7 +5,30 @@ auto-tracking on F1/F2, preset / patrol / pattern / scene modes, location profil
 Unofficial: not made, supported or endorsed by the manufacturer. Use at your own risk and keep a backup of the controller first. Keep the
 controller on a trusted network only.
 
-Start with the quick guide (`MGC Studio - PTZ Controller quick guide.pdf`); `controller-backup/RESTORE.md` covers installing and undoing.
+**[Quick guide (PDF)](https://github.com/zacstudios/ptz-controller/blob/main/MGC%20Studio%20-%20PTZ%20Controller%20quick%20guide.pdf)** · **[Download the latest release](https://github.com/zacstudios/ptz-controller/releases/latest)**
+
+## Install
+
+**Before you start**
+- Only for the YCS-31DP (S3) on firmware **v0.1.9_240722**. The installer changes nothing on any other version.
+- Export your settings on the controller's own web page, and have the manufacturer's official v0.1.9 firmware file at hand: it is the way back if something goes wrong.
+- The controller restarts, so don't do this just before an event.
+- This is an add-on installer, not a firmware file. Don't use it on the controller's Upgrade page.
+
+**Steps** (a Mac with Python 3, on the same network as the controller)
+1. Download `ptz-controller-addons-v1.0.0.zip` from the [latest release](https://github.com/zacstudios/ptz-controller/releases/latest) and unzip it.
+2. Right-click **Check PTZ Controller.command** and choose **Open**. If macOS blocks it: System Settings > Privacy & Security > **Open Anyway**.
+3. Type the controller's address. It is on the controller under MENU, Network Set.
+4. It lists what is missing. Answer `y` to install, and keep the power on until it says "All done."
+5. Open `http://<controller address>/` on a phone or laptop for the web page.
+
+**Undo:** the steps are in `START HERE.txt` inside the ZIP.
+
+**Safety:** the web page has no password, and the controller's maintenance login may have none. Keep the controller on a trusted network, never on guest Wi-Fi or open to the internet.
+
+`controller-backup/RESTORE.md` has the technical restore notes.
+
+## What is in this repository
 
 | Where | What |
 |---|---|
@@ -17,8 +40,9 @@ Start with the quick guide (`MGC Studio - PTZ Controller quick guide.pdf`); `con
 | `controller-backup/` | checker / installer (`Check PTZ Controller.command`) and restore notes |
 
 **Not in this repository** (see `.gitignore`, an allow list): settings backups, camera databases and the restore ZIP, which hold the camera
-passwords; and the manufacturer's files (screen program `qt`, firmware, flash images, manual). `build_csf.py` and the installer need `qt-ptz`,
-`reference/qt-original-v0.1.9.bin` and `firmware/files/` from the project folder or from a controller. Never commit those here.
+passwords; and the manufacturer's files (screen program `qt`, firmware, flash images, manual). `build_csf.py` needs `qt-ptz`,
+`reference/qt-original-v0.1.9.bin` and `firmware/files/` from the project folder or from a controller. The installer does not: it changes the
+controller's own screen program in place. Ready-to-install package: see Releases. Never commit those here.
 
 Build (Apple clang and rust-lld from a Rust toolchain; `$LLD` = path of rust-lld):
 

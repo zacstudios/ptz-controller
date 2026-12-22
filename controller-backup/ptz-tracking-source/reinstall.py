@@ -17,6 +17,7 @@ Usage (from this folder):
   python3 reinstall.py --install       fix whatever is missing, reboot, verify
   python3 reinstall.py --host 1.2.3.4  controller address (default: ../controller-address.txt)
   python3 reinstall.py --no-logo       leave the boot screen alone
+  python3 reinstall.py --any-version   install even if the firmware is not the tested v0.1.9_240722 (risky)
 
 Needs: the controller's telnet (root) and this Mac on the same network.
 """
@@ -36,6 +37,7 @@ QT = "/mnt/mtd/oem/bin/qt"
 OLD_NEEDED = b"\x00libQt5Network.so.5\x00"
 NEW_NEEDED = b"\x00libptzkeys-qt.so.5\x00"
 PORT = 19095
+TESTED_VERSION = "v0.1.9_240722"   # the button hook was made for this version's screen program
 PASSWORD = os.environ.get("PTZ_PASSWORD", "")   # set if you give the controller a root password
 
 
@@ -262,6 +264,7 @@ def main():
     ap.add_argument("--host", default=known or None, required=not known)
     ap.add_argument("--install", action="store_true")
     ap.add_argument("--no-logo", action="store_true")
+    ap.add_argument("--any-version", action="store_true")
     a = ap.parse_args()
     use_logo = not a.no_logo and os.path.exists(LOGO)
 
@@ -275,6 +278,12 @@ def main():
         tn.close(); return 0
     if not a.install:
         print("\nSomething is missing. Run again with --install to put it back.")
+        tn.close(); return 1
+
+    if st["version"] != TESTED_VERSION and not a.any_version:
+        print("\nNothing was changed: this controller runs firmware %s, but the add-ons are made for %s.\n"
+              "Installing on another version could stop its screen from working."
+              % (st["version"] or "(unknown)", TESTED_VERSION))
         tn.close(); return 1
 
     mac_ip = my_ip_towards(a.host)
