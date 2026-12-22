@@ -965,7 +965,7 @@ async function patternsLoad() {
 function patternsRender() {
   if (!tData) { const w = '<div class="row"><span class="spin"></span><span class="k" style="color:var(--sub)">Loading…</span></div>'; if ($('tlist').dataset.h !== w) { $('tlist').innerHTML = w; $('tlist').dataset.h = w; } return; }
   const h = tData.length ? tData.map(t => '<div class="row tap" data-tn="' + t.n + '"><span class="pnum rec">' + t.n + '</span><span class="k">Pattern ' + t.n +
-      '<span class="sub">' + (t.ms / 1000).toFixed(1) + ' s · ' + t.moves + (t.moves === 1 ? ' move' : ' moves') + (t.start ? ' · starts from its saved spot' : ' · old recording, record again for an exact start') + '</span></span>' +
+      '<span class="sub">' + (t.ms / 1000).toFixed(1) + ' s · ' + t.moves + (t.moves === 1 ? ' move' : ' moves') + (t.start ? ' · starts from its saved spot' : '') + '</span>' + (t.start ? '' : '<span class="sub" style="color:var(--orange)">No start position. Looping can drift – record it again</span>') + '</span>' +
       '<button class="playb" data-play="pattern" data-n="' + t.n + '" aria-label="Play">▶</button></div>').join('')
     : '<div class="row"><span class="k" style="color:var(--sub)">No patterns recorded on this camera yet</span></div>';
   if ($('tlist').dataset.h !== h) { $('tlist').innerHTML = h; $('tlist').dataset.h = h; }

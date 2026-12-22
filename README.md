@@ -14,7 +14,7 @@ controller on a trusted network only.
 - Export your settings on the controller's own web page, and have the manufacturer's official v0.1.9 firmware file at hand: it is the way back if something goes wrong.
 - The controller restarts, so don't do this just before an event.
 - You need a Mac with Python 3, on the same network as the controller.
-- Download `ptz-controller-addons-v1.1.2.zip` from the [latest release](https://github.com/zacstudios/ptz-controller/releases/latest) and unzip it. If macOS blocks a `.command` file: System Settings > Privacy & Security > **Open Anyway**.
+- Download `ptz-controller-addons-v1.1.3.zip` from the [latest release](https://github.com/zacstudios/ptz-controller/releases/latest) and unzip it. If macOS blocks a `.command` file: System Settings > Privacy & Security > **Open Anyway**.
 
 **Way A: install from the Mac**
 1. Right-click **Check PTZ Controller.command** and choose **Open**.
@@ -753,6 +753,21 @@ The log line still shows the HTTP address (it names the camera); no fallback lin
 - Mode banners (PRESET MODE ...): the overlay loop wakes when a mode file changes (`mode_bits`), 50-100 ms after the press.
 - Measured by sampling the screen memory; no pixels left behind after quick presses, the large message and camera changes.
 - Undo: `ptzosd.bak-smooth` (project folder and /mnt/mtd/oem/bin), then restart the overlay.
+
+## Gliding scales, "not set" and "no start position" badges (2026-12-22)
+- Zoom, focus and exposure markers move at an even speed from one camera reading to the next (`glide`), redrawn every 30-40 ms
+  instead of once per reading (about 5 a second). Glide steps write only changed pixels (`ov_quick`); the fixed parts of the scales
+  are drawn once. Overlay load: 6 % idle (as before), 24 % while a scale moves (was 17 %).
+- CALL PATTERN / CALL PATROL with a number that does not exist on the selected camera: "Not set yet" badge, and nothing is
+  sent (before, the maker's own pattern / patrol call was typed; it did nothing on these cameras).
+- CALL PRESET: these cameras list all 128 presets as set, so an empty one cannot be asked for. When the controller has no noted
+  position for it and the camera does not move within 1.5 s, the badge says "Did not move". The camera may also have been
+  there already.
+- A pattern saved or started without a start position (camera did not answer) shows "No start position"; the web page says so too.
+- Camera change, where the half second before the old picture closes goes: typing CAM n ENTER about 0.24 s, the screen program about
+  0.2 s (no fixed timer found that could be shortened), closing itself about 0.07 s. Left as it is.
+- Tests only: while /tmp/ptzlens.test exists the overlay does not poll the lens, so made-up readings can be written.
+- Undo: `ptzosd.bak-glide` (project folder and /mnt/mtd/oem/bin), then restart the overlay; web page `index.html.bak-nostart`.
 
 ## "Tracking is on" message (2026-12-22)
 While the selected camera is tracking it ignores moves and presets. A large see-through panel in the centre

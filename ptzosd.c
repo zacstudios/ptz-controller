@@ -204,6 +204,8 @@ static const char *const kind_label[7] = { "PRESET", "PATROL", "PATTERN", "RECOR
 static const u32 kind_color[7] = { C_PURPLE, C_TEAL, C_ORANGE, C_RED, C_GREEN, C_RED, C_BLUE };
 static int allmode, alltotal, allok, alldone, handed;
 static int patloop;   /* pattern badge: 1 = held, now looping */
+static int notset;  /* 1: this pattern / patrol does not exist yet, 2: preset recalled but the camera did not move */
+static int nosta;   /* this pattern has no saved start position: it begins wherever the camera is */
 static const char *badge_note;   /* small line under the number, e.g. Finished / Stopped */
 static int progmode, progpx = -1, progstart;   /* pattern playing: bar 0..168 px, 1 = going to the start */
 static char prognote[24];   /* "Step 2 of 3" (patrol) */
@@ -246,6 +248,7 @@ static void paint(int on, int fail, int first)   /* first: 1 = new on the screen
     else if (on) bg = C_GREEN;
     else bg = C_GREY;
     if (homemode) bg = homemode == 1 ? C_ORANGE : homemode == 2 ? C_GREEN : C_GREY;
+    if (nosta || notset) bg = C_ORANGE;
     if (profmode) bg = C_BLUE;
     if (nocam) bg = C_RED;
     if (trkwarn) {   /* large, centred: dark glass (see-through), amber edge and title, readable over any picture */
@@ -284,7 +287,8 @@ static void paint(int on, int fail, int first)   /* first: 1 = new on the screen
         num[0] = (char)('0' + (v >= 10 ? 1 : v)); num[1] = v >= 10 ? '0' : 0; num[2] = 0;
         if (c_label) {   /* SET PATROL: label, the number being typed, the steps so far */
             stext(F_MED, c_label, W / 2, 34, soft, 3);
-            if (c_big && c_big[0] >= 'A' && c_big[0] <= 'Z') stext(F_WORD, c_big, W / 2, 104, white, 1);   /* a word: AUTO */
+            if (notset) stext(F_LRG, c_big, W / 2, 98, white, 0);
+            else if (c_big && c_big[0] >= 'A' && c_big[0] <= 'Z') stext(F_WORD, c_big, W / 2, 104, white, 1);   /* a word: AUTO */
             else if (c_big && c_big[0]) stext(F_BIG, c_big, W / 2, 112, white, 0);
             if (c_note) stext(F_SML, c_note, W / 2, 145, soft, 0);
             goto painted;
@@ -294,7 +298,7 @@ static void paint(int on, int fail, int first)   /* first: 1 = new on the screen
         if (progmode && !(holdbar >= 0 && !patloop)) {   /* pattern playing: progress */
             rr_blend = 1; rrect(36, 122, W - 72, 6, 3, track); rr_blend = 0;
             if (progpx > 6) rrect(36, 122, progpx, 6, 3, white);
-            stext(F_SML, progstart ? "Starting" : prognote[0] ? prognote : patloop ? "Looping" : "Playing", W / 2, 150, soft, 0);
+            stext(F_SML, progstart ? (nosta ? "No start position" : "Starting") : prognote[0] ? prognote : patloop ? "Looping" : "Playing", W / 2, 150, soft, 0);
         } else if (holdbar >= 0 && !patloop) {   /* pattern: hold for loop */
             int bw = W - 72, fw = (holdbar * 215) >> 8;
             rr_blend = 1; rrect(36, 130, bw, 6, 3, track); rr_blend = 0;
@@ -1504,6 +1508,7 @@ static int pat_sta_path(int n, char *p)
     p[k - 3] = 's'; p[k - 2] = 't'; p[k - 1] = 'a';
     return 1;
 }
+static int pat_has_sta(int n) { char p[72]; return pat_sta_path(n, p) && exists(p); }
 static int file_copy(const char *src, const char *dst)   /* via dst.new + rename; 0 = ok */
 {
     char np[80];
@@ -1618,6 +1623,26 @@ static void play_end(int n, int kind, int finished)   /* exec the Finished / Sto
     num[0] = (char)('0' + (n >= 10 ? 1 : n)); num[1] = n >= 10 ? '0' : 0; num[2] = 0;
     aa[0] = (char *)"ptzosd"; aa[1] = (char *)"patend"; aa[2] = num; aa[3] = (char *)(finished ? "done" : "stop");
     aa[4] = (char *)(kind == 1 ? "patrol" : "pattern"); aa[5] = 0;
+    env[0] = (char *)"PATH=/bin:/sbin:/usr/bin:/usr/sbin"; env[1] = 0;
+    sys(SYS_execve, (long)"/mnt/mtd/oem/bin/ptzosd", (long)aa, (long)env, 0, 0, 0);
+}
+/* After a preset recall. Empty presets cannot be asked for: the cameras list all 128 as set. So, only when no position
+ * is noted for this preset (never saved or recalled in a way we could note), watch the camera; if it stays where it is,
+ * say so. It may also simply have been there already, so the badge does not claim that the preset is empty. */
+static long log_end(void) { long f = sys(SYS_open, (long)"/tmp/ptzkeys.log", 0, 0, 0, 0, 0), r; if (f < 0) return 0; r = sys(SYS_lseek, f, 0, 2, 0, 0, 0); sys(SYS_close, f, 0, 0, 0, 0, 0); return r; }
+static int prepos_read(int p, char *key, int max);
+static void preset_moved(int n)
+{
+    char ip[16], a[96], b[96], num[4], *aa[4], *env[2];
+    u32 port, t0 = now_ms(); long l0 = log_end();
+    if (prepos_read(n, a, sizeof(a)) || !cam_onvif(ip, &port) || onvif_pos(ip, port, a, sizeof(a))) return;
+    while (now_ms() - t0 < 1500) {
+        msleep(150);
+        if (log_end() != l0) return;   /* something else was pressed */
+        if (onvif_pos(ip, port, b, sizeof(b)) || !keyeq(a, b)) return;   /* it moves (or does not answer) */
+    }
+    num[utoa((u32)n, num)] = 0;
+    aa[0] = (char *)"ptzosd"; aa[1] = (char *)"presetidle"; aa[2] = num; aa[3] = 0;
     env[0] = (char *)"PATH=/bin:/sbin:/usr/bin:/usr/sbin"; env[1] = 0;
     sys(SYS_execve, (long)"/mnt/mtd/oem/bin/ptzosd", (long)aa, (long)env, 0, 0, 0);
 }
@@ -2252,6 +2277,8 @@ static void focus_render(u32 fm, u32 fp)
     u32 white = 0xffffffff, amber = 0xfff2b21c, c = fm == 3 ? amber : white;
     int i, cx = OFW / 2, top = 84, len = 224, my;
     char n[8];
+    static u32 base[OFW * OFH]; static int bm = -1, bg = -1;   /* the parts that stay the same, for this mode and grid */
+    if (bm == (int)fm && bg == foc_grid) { for (i = 0; i < OFW * OFH; i++) ofbuf[i] = base[i]; goto moving; }
     for (i = 0; i < OFW * OFH; i++) ofbuf[i] = 0;
     ob_rbox(ofbuf, OFW, OFH, 0, 0, OFW, OFH, 12, PLATE);
     focus_grid();
@@ -2263,6 +2290,9 @@ static void focus_render(u32 fm, u32 fp)
         ob_rect(ofbuf, OFW, OFH, cx - tw / 2, top + (i * len >> 3), tw + 1, 3, white);
     }
     ob_rect(ofbuf, OFW, OFH, cx - 9, top + len + 20, 18, 4, white);                                           /* - near */
+    for (i = 0; i < OFW * OFH; i++) base[i] = ofbuf[i];
+    bm = (int)fm; bg = foc_grid;
+moving:
     if (fp < FOC_LO) fp = FOC_LO;
     if (fp > FOC_HI) fp = FOC_HI;
     my = top + (int)udiv((FOC_HI - fp) * (u32)len, FOC_HI - FOC_LO) + 1;   /* far at the top */
@@ -2299,12 +2329,17 @@ static void zoom_render(u32 zp)
     u32 white = 0xffffffff;
     int i, x0 = 58, len = 208, mx;
     char n[8];
+    static u32 base[OZW * OZH]; static int ready;   /* the parts that never change are drawn once */
+    if (ready) { for (i = 0; i < OZW * OZH; i++) ozbuf[i] = base[i]; goto moving; }
     for (i = 0; i < OZW * OZH; i++) ozbuf[i] = 0;
     ob_rbox(ozbuf, OZW, OZH, 0, 0, OZW, OZH, 12, 0xcc000000);   /* darker than the other plates: the top of the picture is often bright */
     ob_tag(ozbuf, OZW, OZH, 10, 11, 34, "W", white);            /* filled tags, like AF / AE */
     ob_tag(ozbuf, OZW, OZH, x0 + len + 14, 11, 34, "T", white);
     ob_rect(ozbuf, OZW, OZH, x0, 24, len + 4, 4, white);
     for (i = 0; i <= 8; i++) { int th = i == 0 || i == 4 || i == 8 ? 22 : 12; ob_rect(ozbuf, OZW, OZH, x0 + i * 26, 26 - th / 2, 4, th, white); }
+    for (i = 0; i < OZW * OZH; i++) base[i] = ozbuf[i];
+    ready = 1;
+moving:
     if (zp > ZOOM_MAX) zp = ZOOM_MAX;
     mx = x0 + 2 + (int)udiv(zp * (u32)len, ZOOM_MAX);
     ob_rbox(ozbuf, OZW, OZH, mx - 8, 7, 17, 39, 6, 0xff000000);
@@ -2319,6 +2354,7 @@ static void zoom_render(u32 zp)
  * (one pixel in about 15); a full repair pass runs only when the sample shows the screen program
  * drew over them, or once a second (ov_full) as a safety net. */
 static int ov_full = 1;
+static int ov_quick;   /* glide step: write only the pixels that changed, never read the (slow) screen memory for the rest */
 static int fb_differs(const u32 *want, int bw, int bh, int sx, int sy)
 {
     int x, y;
@@ -2335,12 +2371,13 @@ static void ov_show(u32 *nw, u32 *cur, u32 *sv, int bw, int bh, int sx, int sy)
     if (nw && !ov_full) {   /* nothing new to draw and the sample is intact: done */
         int i, same = 1;
         for (i = 0; i < bw * bh; i++) if (nw[i] != cur[i]) { same = 0; break; }
-        if (same && !fb_differs(cur, bw, bh, sx, sy)) return;
+        if (same && (ov_quick || !fb_differs(cur, bw, bh, sx, sy))) return;
     }
     for (y = 0; y < bh; y++)
         for (x = 0; x < bw; x++) {
             int i = y * bw + x;
             u32 o = cur[i], v = nw ? nw[i] : 0;
+            if (ov_quick && o == v) continue;
             volatile u32 *q = (volatile u32 *)(fb + (sy + y) * pitch + (sx + x) * 4);
             if (v) {
                 if (*q != v) { if (!(o && *q == o)) sv[i] = *q; *q = v; }
@@ -2908,6 +2945,99 @@ static void prof_bar(u32 yoff)
     px = w;
     if (!go) on = 0;
 }
+/* a marker on its way from one reading to the next: even speed, so it does not stop between readings */
+struct glide { int from, to, on; u32 t0, dur; };
+static int glide(struct glide *g, int to, int jump, u32 most)
+{
+    u32 now = now_ms(), el = now - g->t0;
+    int at;
+    if (jump) { g->from = g->to = to; g->on = 0; g->t0 = now; return to; }
+    if (g->on && el < g->dur) {
+        int d = g->to - g->from, neg = d < 0;
+        u32 m = udiv((u32)(neg ? -d : d) * el, g->dur);
+        at = g->from + (neg ? -(int)m : (int)m);
+    } else { at = g->to; g->on = 0; }
+    if (to != g->to) {      /* new reading: be there about when the next one comes */
+        g->dur = el + (el >> 3);
+        if (g->dur < 100) g->dur = 100;
+        if (g->dur > most) g->dur = most;
+        g->from = at; g->to = to; g->t0 = now; g->on = 1;
+    }
+    return at;
+}
+static int lens_fast(u32 tick) { return exists(FOCUS_HOLD) || exists("/tmp/ptzzoom.hold") || (int)tick - lens_moved < 15; }
+static int lens_gliding;   /* a marker is on its way, or a new reading can come any moment */
+static void lens_overlay(u32 xres, u32 yoff, int menu, int gshown, u32 tick, int quick)
+{   /* lens overlay (always on): zoom bar top centre, focus scale right, exposure scale bottom centre.
+     * Markers glide to the camera's value at an even speed; while they move this runs every 20 ms (quick). */
+    static u32 tv[6], rf[2], re[4], rz; static int have_last, dfp = -1, dzp = -1, dpx = -1, shown;
+    static struct glide gf, gz, ge;
+    int full = ov_full;
+    char ip[16], lp[40], raw[64];
+    u32 v[6];
+    int have = 0, k = 0, j, n;
+    int fsx = (int)xres - 24 - OFW, fsy = (int)yoff + OFY,
+        esx = ((int)xres - OEW) / 2, esy = (int)yoff + NSY - OEH - 6, zsx = ((int)xres - OZW) / 2, zsy = (int)yoff + 16;
+    if (quick) {
+        if (!shown || !lens_gliding || menu_open(yoff)) return;
+        ov_full = 0; ov_quick = 1;
+    }
+    if (!menu && !exists(LENS_OFF) && cur_ip(ip) && fresh(ip, 6)) {
+        const char *pp = "/tmp/ptzlens."; for (j = 0; pp[j]; j++) lp[k++] = pp[j]; for (j = 0; ip[j]; j++) lp[k++] = ip[j]; lp[k] = 0;
+        if (now_s() - mtime_of(lp) < 5) {
+            long f = sys(SYS_open, (long)lp, 0, 0, 0, 0, 0), r = 0;
+            if (f >= 0) { r = sys(SYS_read, f, (long)raw, sizeof(raw) - 1, 0, 0, 0); sys(SYS_close, f, 0, 0, 0, 0, 0); }
+            if (r > 10) {
+                raw[r] = 0; j = 0;
+                for (n = 0; n < 6; n++) { v[n] = 0; while (raw[j] >= '0' && raw[j] <= '9') v[n] = v[n] * 10 + (u32)(raw[j++] - '0'); if (raw[j]) j++; }
+                have = 1;
+            } else if (have_last) { for (n = 0; n < 6; n++) v[n] = tv[n]; have = 1; }   /* keep the last reading */
+        }
+    }
+    if (have) {
+        {   /* the camera reports a new exposure level seconds late: right after an IRIS key, show the
+             * level ptzosd just sent (written by irisopen/irisclose/irisauto) */
+            char xp[40], lb[4]; long f, r; k = 0;
+            { const char *pp = "/tmp/ptzexp."; for (j = 0; pp[j]; j++) xp[k++] = pp[j]; for (j = 0; ip[j]; j++) xp[k++] = ip[j]; xp[k] = 0; }
+            if (now_s() - mtime_of(xp) < 6 && (f = sys(SYS_open, (long)xp, 0, 0, 0, 0, 0)) >= 0) {
+                r = sys(SYS_read, f, (long)lb, 3, 0, 0, 0); sys(SYS_close, f, 0, 0, 0, 0, 0);
+                if (r > 0 && lb[0] >= '0' && lb[0] <= '9') {
+                    u32 l = (u32)(lb[0] - '0');
+                    if (r > 1 && lb[1] >= '0' && lb[1] <= '9') l = l * 10 + (u32)(lb[1] - '0');
+                    if (l <= 14) { v[2] = 0; v[3] = l == 7 ? 3 : 2; v[4] = l; }
+                }
+            }
+        }
+        if (v[1] != tv[1] || v[5] != tv[5] || v[4] != tv[4]) lens_moved = tick;
+        for (n = 0; n < 6; n++) tv[n] = v[n];
+        dfp = glide(&gf, (int)v[1], dfp < 0 || !have_last, 260);
+        dzp = glide(&gz, (int)v[5], dzp < 0 || !have_last, 260);
+        if (!shown || v[0] != rf[0] || (u32)dfp != rf[1] || foc_grid != gshown) {
+            foc_grid = gshown;
+            focus_render(v[0], (u32)dfp); ov_show(ofbuf, ofcur, ofsaved, OFW, OFH, fsx, fsy); rf[0] = v[0]; rf[1] = (u32)dfp;
+        } else ov_show(ofbuf, ofcur, ofsaved, OFW, OFH, fsx, fsy);   /* also redraws over the UI */
+        {
+            int lvl = (v[2] == 0 && v[3] == 2 && v[4] <= 14) ? (int)v[4] : 7, tpx = lvl * 20;
+            dpx = glide(&ge, tpx, dpx < 0 || !have_last, 120);   /* glide to the step */
+            if (!shown || v[2] != re[0] || v[3] != re[1] || v[4] != re[2] || (u32)dpx != re[3]) {
+                expo_render(v[2], v[3], v[4], dpx); re[0] = v[2]; re[1] = v[3]; re[2] = v[4]; re[3] = (u32)dpx;
+            }
+        }
+        ov_show(oebuf, oecur, oesaved, OEW, OEH, esx, esy);
+        if (!shown || (u32)dzp != rz) { zoom_render((u32)dzp); rz = (u32)dzp; }
+        ov_show(ozbuf, ozcur, ozsaved, OZW, OZH, zsx, zsy);
+        shown = 1;
+    } else if (shown) {
+        ov_show(0, ofcur, ofsaved, OFW, OFH, fsx, fsy);
+        ov_show(0, oecur, oesaved, OEW, OEH, esx, esy);
+        ov_show(0, ozcur, ozsaved, OZW, OZH, zsx, zsy);
+        shown = 0;
+    }
+    have_last = have;
+    ov_full = full; ov_quick = 0;
+    lens_gliding = shown && (gf.on || gz.on || ge.on || lens_fast(tick));
+}
+
 static int mode_bits(void)   /* which mode banners are wanted: the loop wakes early when this changes */
 {
     int i, b = 0;
@@ -3090,11 +3220,11 @@ static void dot_daemon(u32 xres, u32 yoff, u32 gyres)
             }
         }
         {   /* lens status: every 0.2 s while a lens key is held or the lens just moved, else every 1 s */
-            static int last_poll;
-            int fast = exists(FOCUS_HOLD) || exists("/tmp/ptzzoom.hold") || tick - lens_moved < 15;
-            if (tick - last_poll >= (fast ? 2 : 10)) {
-                last_poll = tick;
-                if (sys(SYS_fork, 0, 0, 0, 0, 0, 0) == 0) sys(SYS_exit, lens_poll(), 0, 0, 0, 0, 0);
+            static u32 last_poll;
+            u32 now = now_ms();
+            if (now - last_poll >= (lens_fast(tick) ? 180u : 1000u)) {
+                last_poll = now;
+                if (!exists("/tmp/ptzlens.test") /* tests only: made-up readings */ && sys(SYS_fork, 0, 0, 0, 0, 0, 0) == 0) sys(SYS_exit, lens_poll(), 0, 0, 0, 0, 0);
             }
         }
         if (++tick % 20 == 0) {   /* about every 2 s */
@@ -3257,75 +3387,16 @@ static void dot_daemon(u32 xres, u32 yoff, u32 gyres)
                     }
             }
         }
-        {   /* lens overlay (always on): zoom bar top centre, focus scale right, exposure scale bottom centre.
-             * Markers glide to the camera's value (half the distance every 0.1 s) between readings. */
-            static u32 tv[6], rf[2], re[4], rz; static int have_last, dfp = -1, dzp = -1, dpx = -1, shown;
-            char ip[16], lp[40], raw[64];
-            u32 v[6];
-            int have = 0, k = 0, j, n;
-            int fsx = (int)xres - 24 - OFW, fsy = (int)yoff + OFY,
-                esx = ((int)xres - OEW) / 2, esy = (int)yoff + NSY - OEH - 6, zsx = ((int)xres - OZW) / 2, zsy = (int)yoff + 16;
-            if (!menu && !exists(LENS_OFF) && cur_ip(ip) && fresh(ip, 6)) {
-                const char *pp = "/tmp/ptzlens."; for (j = 0; pp[j]; j++) lp[k++] = pp[j]; for (j = 0; ip[j]; j++) lp[k++] = ip[j]; lp[k] = 0;
-                if (now_s() - mtime_of(lp) < 5) {
-                    long f = sys(SYS_open, (long)lp, 0, 0, 0, 0, 0), r = 0;
-                    if (f >= 0) { r = sys(SYS_read, f, (long)raw, sizeof(raw) - 1, 0, 0, 0); sys(SYS_close, f, 0, 0, 0, 0, 0); }
-                    if (r > 10) {
-                        raw[r] = 0; j = 0;
-                        for (n = 0; n < 6; n++) { v[n] = 0; while (raw[j] >= '0' && raw[j] <= '9') v[n] = v[n] * 10 + (u32)(raw[j++] - '0'); if (raw[j]) j++; }
-                        have = 1;
-                    } else if (have_last) { for (n = 0; n < 6; n++) v[n] = tv[n]; have = 1; }   /* keep the last reading */
-                }
-            }
-            if (have) {
-                {   /* the camera reports a new exposure level seconds late: right after an IRIS key, show the
-                     * level ptzosd just sent (written by irisopen/irisclose/irisauto) */
-                    char xp[40], lb[4]; long f, r; k = 0;
-                    { const char *pp = "/tmp/ptzexp."; for (j = 0; pp[j]; j++) xp[k++] = pp[j]; for (j = 0; ip[j]; j++) xp[k++] = ip[j]; xp[k] = 0; }
-                    if (now_s() - mtime_of(xp) < 6 && (f = sys(SYS_open, (long)xp, 0, 0, 0, 0, 0)) >= 0) {
-                        r = sys(SYS_read, f, (long)lb, 3, 0, 0, 0); sys(SYS_close, f, 0, 0, 0, 0, 0);
-                        if (r > 0 && lb[0] >= '0' && lb[0] <= '9') {
-                            u32 l = (u32)(lb[0] - '0');
-                            if (r > 1 && lb[1] >= '0' && lb[1] <= '9') l = l * 10 + (u32)(lb[1] - '0');
-                            if (l <= 14) { v[2] = 0; v[3] = l == 7 ? 3 : 2; v[4] = l; }
-                        }
-                    }
-                }
-                if (v[1] != tv[1] || v[5] != tv[5] || v[4] != tv[4]) lens_moved = tick;
-                for (n = 0; n < 6; n++) tv[n] = v[n];
-                if (dfp < 0 || !have_last) { dfp = (int)v[1]; dzp = (int)v[5]; }
-                else {
-                    int d = (int)v[1] - dfp; dfp += (d > 24 || d < -24) ? d / 2 : d;
-                    d = (int)v[5] - dzp;     dzp += (d > 64 || d < -64) ? d / 2 : d;
-                }
-                if (!shown || v[0] != rf[0] || (u32)dfp != rf[1] || foc_grid != gshown) {
-                    foc_grid = gshown;
-                    focus_render(v[0], (u32)dfp); ov_show(ofbuf, ofcur, ofsaved, OFW, OFH, fsx, fsy); rf[0] = v[0]; rf[1] = (u32)dfp;
-                } else ov_show(ofbuf, ofcur, ofsaved, OFW, OFH, fsx, fsy);   /* also redraws over the UI */
-                {
-                    int lvl = (v[2] == 0 && v[3] == 2 && v[4] <= 14) ? (int)v[4] : 7, tpx = lvl * 20, d;
-                    if (dpx < 0 || !have_last) dpx = tpx;
-                    d = tpx - dpx; dpx += (d > 3 || d < -3) ? d / 2 : d;   /* glide to the step */
-                    if (!shown || v[2] != re[0] || v[3] != re[1] || v[4] != re[2] || (u32)dpx != re[3]) {
-                        expo_render(v[2], v[3], v[4], dpx); re[0] = v[2]; re[1] = v[3]; re[2] = v[4]; re[3] = (u32)dpx;
-                    }
-                }
-                ov_show(oebuf, oecur, oesaved, OEW, OEH, esx, esy);
-                if (!shown || (u32)dzp != rz) { zoom_render((u32)dzp); rz = (u32)dzp; }
-                ov_show(ozbuf, ozcur, ozsaved, OZW, OZH, zsx, zsy);
-                shown = 1;
-            } else if (shown) {
-                ov_show(0, ofcur, ofsaved, OFW, OFH, fsx, fsy);
-                ov_show(0, oecur, oesaved, OEW, OEH, esx, esy);
-                ov_show(0, ozcur, ozsaved, OZW, OZH, zsx, zsy);
-                shown = 0;
-            }
-            have_last = have;
-        }
+        lens_overlay(xres, yoff, menu, gshown, tick, 0);
         {   /* banner and dot react within 0.1 s; the name pill is guarded every 20 ms in between */
             int w;
             int m0 = mode_bits();
-            for (w = 0; w < 5; w++) { msleep(20); if (exists(MENU_GO) || mode_bits() != m0) break; pill_guard(yoff); prof_bar(yoff); }
+            for (w = 0; w < 5; w++) {
+                msleep(20);
+                if (exists(MENU_GO) || mode_bits() != m0) break;
+                pill_guard(yoff); prof_bar(yoff);
+                if (!menu && lens_gliding) lens_overlay(xres, yoff, 0, gshown, tick, 1);
+            }
         }
     }
 }
@@ -3842,15 +3913,21 @@ int cmain(int argc, char **argv)
         trkwarn = sel_tracking();
         if (trkwarn && callkind) { logres(" not started: tracking is on\n"); c = 0; }   /* patrol / pattern: do not start one that cannot move */
         else {
-            char pp[64];
+            char pp[64], cipx[16];
             int own = (callkind == 2 && pat_path(n, pp) && exists(pp)) || (callkind == 1 && patrol_path(n, pp) && exists(pp));
             if (own) { sys(SYS_unlink, (long)PAT_LOOP, 0, 0, 0, 0, 0); sys(SYS_unlink, (long)PAT_PROG, 0, 0, 0, 0, 0); patwatch = 1; progmode = 1; progstart = callkind == 2; progpx = 0; }
-            logres(own ? " (recorded)\n" : trkwarn ? " (tracking is on)\n" : "\n");
-            c = sys(SYS_fork, 0, 0, 0, 0, 0, 0);
-            if (c > 0) playpid = c;
+            notset = callkind && !own && cur_ip(cipx) > 0;   /* a camera is selected and has none with this number */
+            if (own && callkind == 2 && !pat_has_sta(n)) { nosta = 1; logres(" (no start position)"); }
+            logres(notset ? " is not set\n" : own ? " (recorded)\n" : trkwarn ? " (tracking is on)\n" : "\n");
+            c = notset ? 0x7fffffff : sys(SYS_fork, 0, 0, 0, 0, 0, 0);   /* not set: nothing to play */
+            if (c > 0 && !notset) playpid = c;
             if (c == 0) {
                 if (own) { sys(SYS_setsid, 0, 0, 0, 0, 0, 0); sys(SYS_exit, callkind == 1 ? patrol_play(n, pp) : pat_play(n, pp), 0, 0, 0, 0, 0); }
-                sys(SYS_exit, type_preset(n, (unsigned char)hexbyte(argv[3]), argc > 4 ? (unsigned char)hexbyte(argv[4]) : 0), 0, 0, 0, 0, 0);
+                {
+                    int rc = type_preset(n, (unsigned char)hexbyte(argv[3]), argc > 4 ? (unsigned char)hexbyte(argv[4]) : 0);
+                    if (!rc && !callkind && !trkwarn) preset_moved(n);
+                    sys(SYS_exit, rc, 0, 0, 0, 0, 0);
+                }
             }
         }
         if (c < 0) return 3;
@@ -3865,6 +3942,12 @@ int cmain(int argc, char **argv)
         for (k = 0; k < 6; k++) sys(SYS_ioctl, tty, TIOCSTI, (long)&f[k], 0, 0, 0);
         sys(SYS_close, tty, 0, 0, 0, 0, 0);
         return 0;
+    }
+    if (streq(argv[1], "presetidle") && argc > 2) {   /* from preset_moved() */
+        int n = (int)parse_u(argv[2], 2);
+        if (n < 1 || n > 10) return 2;
+        logres("PRESET "); logres(argv[2]); logres(" recalled, the camera did not move\n");
+        callkind = 0; presetnum = n; camnum = 0; notset = 2;
     }
     if (streq(argv[1], "patend") && argc > 3) {   /* pattern / patrol playback ended: done | stop [patrol] */
         int n = (int)parse_u(argv[2], 2);
@@ -3982,7 +4065,7 @@ int cmain(int argc, char **argv)
         r = patrol_save(n);
         logres("PATROL "); logres(argv[2]); logres(r ? " NOT saved\n" : " saved\n");
         callkind = r ? 5 : 4; presetnum = n; camnum = 0;
-        ms = 1500;
+        ms = nosta ? 4000 : 1500;
     }
     if (streq(argv[1], "goto") && argc > 2) {   /* web page: CALL PRESET n on the selected camera */
         int n = (int)parse_u(argv[2], 3);
@@ -4088,6 +4171,7 @@ int cmain(int argc, char **argv)
             int r = pat_save(n);
             logres("PATTERN "); logres(argv[2]); logres(r ? " NOT saved\n" : " saved\n");
             callkind = r ? 5 : 4;
+            if (!r && !pat_has_sta(n)) { nosta = 1; badge_note = "No start position"; logres("    no start position: the camera did not answer, record it again\n"); }
         }
         presetnum = n; camnum = 0;
         ms = 1500;
@@ -4110,6 +4194,16 @@ int cmain(int argc, char **argv)
             camnum = n;
             if (n > 9) { static char big[4]; big[utoa((u32)n, big)] = 0; c_label = "CAMERA"; c_big = big; }
         }
+    }
+    if (notset) {
+        static char lab[16], note[24];
+        int k = 0, j; const char *t = kind_label[callkind];
+        for (j = 0; t[j]; j++) lab[k++] = t[j];
+        lab[k++] = ' '; lab[k + utoa((u32)presetnum, lab + k)] = 0;
+        t = callkind == 1 ? "To set: SET PATROL" : callkind == 2 ? "To set: SET PATTERN" : "To set: SET PRESET";
+        for (k = 0; t[k]; k++) note[k] = t[k];
+        note[k] = 0;
+        c_label = lab; c_big = notset == 2 ? "Did not move" : "Not set yet"; c_note = note;
     }
     if (nocam) {
         static char big[4];
@@ -4142,7 +4236,7 @@ int cmain(int argc, char **argv)
     }
 
     on = streq(argv[1], "on");
-    if (camnum || presetnum) ms = trkwarn ? 3500 : nocam ? 2500 : 1500;
+    if (camnum || presetnum) ms = trkwarn || notset || (nosta && !progmode) ? 3500 : nocam ? 2500 : 1500;
     else if (!presetnum && argc > 2 && streq(argv[2], "fail")) fail = 1;
     if (!camnum && !presetnum && argc > 3) { ms = 0; for (i = 0; argv[3][i] >= '0' && argv[3][i] <= '9'; i++) ms = ms * 10 + (u32)(argv[3][i] - '0'); }
 
