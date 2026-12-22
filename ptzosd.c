@@ -2817,7 +2817,13 @@ static int cam_number(const char *ip)
     return 0;
 }
 /* the screen program's own status line (ID / IP / connect messages) is hidden while the pill shows */
-#define TBX 864          /* up to the speed / number panel (CPX): it used to reach 900 and wiped that panel's left edge */
+#define TBX 864          /* up to the speed / number panel; that is wider while SLOW shows, its pixels are left alone (cp_at) */
+#define CPW 464
+#define CPH 52
+#define CPX 792      /* right edge at x 1256, like the tracking and focus panels */
+#define CPY 652
+static u32 cpbuf[CPW * CPH], cpcur[CPW * CPH], cpsaved[CPW * CPH];
+#define cp_at(x, y) ((x) >= CPX && (y) >= CPY - NSY && (y) < CPY - NSY + CPH && cpcur[((y) - (CPY - NSY)) * CPW + (x) - CPX])   /* y from NSY */
 #define TBY0 6
 #define TBY1 54
 static u32 tbsave[(TBY1 - TBY0) * TBX];
@@ -3323,7 +3329,7 @@ static void pill_fix(u32 yoff)
         for (x = 0; x < TBX; x++) {
             volatile u32 *q = (volatile u32 *)(fb + (yoff + NSY + y) * pitch + x * 4);
             u32 v = *q;
-            if (x < NSW && nbuf[y * NSW + x]) continue;
+            if ((x < NSW && nbuf[y * NSW + x]) || cp_at(x, y)) continue;
             if ((v >> 24) && !OURS(v)) { tbsave[(y - TBY0) * TBX + x] = v; *q = 0; }
         }
 }
@@ -3335,32 +3341,34 @@ static void pill_guard(u32 yoff)
     for (y = TBY0 + 2; y < TBY1; y += 6)
         for (x = y % 6; x < TBX; x += 6) {
             u32 v = *(volatile u32 *)(fb + (yoff + NSY + y) * pitch + x * 4);
-            if (x < NSW && nbuf[y * NSW + x]) continue;
+            if ((x < NSW && nbuf[y * NSW + x]) || cp_at(x, y)) continue;
             if ((v >> 24) && !OURS(v)) { pill_fix(yoff); return; }
         }
 }
 /* ---- corner panel (bottom right, in line with the camera name): speeds and typed numbers ----
  * The hook (ptzkeys.c) writes "<label>\t<number>" to CORNER while the screen program would show its own text there. */
 #define CORNER "/tmp/ptzcorner"
-#define CPW 392
-#define CPH 52
-#define CPX 864      /* right edge at x 1256, like the tracking and focus panels */
-#define CPY 652
 #define SPEEDS "/tmp/ptzspeeds"   /* "<pan 1-8><zoom 1-8>". The controller starts at 4 and 4 and keeps the speeds until it
                                   * is switched off (also when only qt or this program restarts), like this file */
-static u32 cpbuf[CPW * CPH], cpcur[CPW * CPH], cpsaved[CPW * CPH];
+static int live_now;         /* the selected camera is live and protected: the joystick is slower */
 static int lens_up;          /* the lens scales are on the screen */
 /* both speeds, always on together with the lens scales; act: 1 pan, 2 zoom is being changed (its word is white) */
-static void speeds_render(int pan, int zoom, int act)
+static void speeds_render(int pan, int zoom, int act, int slow)
 {
-    int k, i, x, pw = 16 + 16, w[2]; char d[2];
+    int k, i, x, sw = 0, pw = 16 + 16, w[2]; char d[2];
     static const char *const nm[2] = { "PAN", "ZOOM" };
     for (k = 0; k < 2; k++) { w[k] = twidth(F_SML, nm[k], 1); pw += w[k] + 10 + 69 + 10 + 16; }
     pw += 30;
+    if (slow) { sw = twidth(F_SML, "SLOW", 1) + 16; pw += sw + 4; }
     for (i = 0; i < CPW * CPH; i++) cpbuf[i] = 0;
     x = CPW - pw;
     ob_rbox(cpbuf, CPW, CPH, x, 0, pw, CPH, 12, PLATE);
     x += 16;
+    if (slow) {   /* live: pan and tilt run at 60 % (ptzkeys.c) */
+        ob_rbox(cpbuf, CPW, CPH, x - 6, 12, sw, 28, 6, 0xfff2b21c);
+        ob_text(cpbuf, CPW, CPH, F_SML, "SLOW", x - 6 + sw / 2, 33, 0xff1e1e1e);
+        x += sw + 4;
+    }
     for (k = 0; k < 2; k++) {
         int v = k ? zoom : pan;
         ob_text(cpbuf, CPW, CPH, F_SML, nm[k], x + w[k] / 2, 33, act == k + 1 ? 0xffffffff : 0xffcdd2d9);
@@ -3430,7 +3438,7 @@ static void corner_tick(u32 yoff, int hidden)   /* every 20 ms */
         }
     }
     if (!want[0] && lens_up) {
-        want[0] = 1; want[1] = spd[0]; want[2] = spd[1]; want[3] = (char)('0' + speed); want[4] = 0;
+        want[0] = 1; want[1] = spd[0]; want[2] = spd[1]; want[3] = (char)('0' + speed); want[4] = (char)('0' + live_now); want[5] = 0;
     }
     if (hidden) want[0] = 0;
     ov_full = 0;
@@ -3440,7 +3448,7 @@ static void corner_tick(u32 yoff, int hidden)   /* every 20 ms */
         int diff = !shown || !streq(want, cur);
         if (diff) {
             for (i = 0; i < 64; i++) cur[i] = want[i];
-            if (cur[0] == 1) speeds_render(cur[1] - '0', cur[2] - '0', cur[3] - '0'); else corner_render(cur);
+            if (cur[0] == 1) speeds_render(cur[1] - '0', cur[2] - '0', cur[3] - '0', cur[4] - '0'); else corner_render(cur);
         }
         /* only the pixels that change are written: no wipe in between, so nothing flickers */
         ov_quick = diff && shown;
@@ -3680,7 +3688,9 @@ static void dot_daemon(u32 xres, u32 yoff, u32 gyres)
                 volatile u32 *q = (volatile u32 *)(fb + (yoff + gys[k]) * pitch + gxs[k] * 4);
                 if (*q == GRIDC) *q = 0;   /* back to see-through */
             }
-            for (k = 0; k < OFW * OFH; k++) if (ofsaved[k] == GRIDC) ofsaved[k] = 0;   /* nor from under the focus panel */
+            for (k = 0; k < OFW * OFH; k++) if (ofsaved[k] == GRIDC) ofsaved[k] = 0;   /* nor from under the panels */
+            for (k = 0; k < NSW * NSH; k++) if (nsaved[k] == GRIDC) nsaved[k] = 0;
+            for (k = 0; k < CPW * CPH; k++) if (cpsaved[k] == GRIDC) cpsaved[k] = 0;
             gshown = 0;
         }
         {
@@ -3714,6 +3724,7 @@ static void dot_daemon(u32 xres, u32 yoff, u32 gyres)
             static int flag = -1; char sip[17]; int l;
             tal = cur_ip(sip) ? tally_of(sip) : 0;
             l = tal == 'L' && !exists(LIVEOFF);
+            live_now = l;
             if (l != flag) {
                 if (l) { long f = sys(SYS_open, (long)LIVEF, 01 | 0100, 0644, 0, 0, 0); if (f >= 0) sys(SYS_close, f, 0, 0, 0, 0, 0); }
                 else sys(SYS_unlink, (long)LIVEF, 0, 0, 0, 0, 0);
@@ -3908,7 +3919,7 @@ static void dot_daemon(u32 xres, u32 yoff, u32 gyres)
                     for (y = TBY0; y < TBY1 && !full; y += 3)
                         for (x = (u32)(y % 3); x < TBX; x += 3) {
                             u32 v = *(volatile u32 *)(fb + (yoff + NSY + y) * pitch + x * 4);
-                            if (x < NSW && nbuf[y * NSW + x]) continue;
+                            if ((x < NSW && nbuf[y * NSW + x]) || cp_at(x, y)) continue;
                             if ((v >> 24) && !OURS(v)) { full = 1; break; }
                         }
                 }
@@ -3920,7 +3931,7 @@ static void dot_daemon(u32 xres, u32 yoff, u32 gyres)
                     for (x = 0; x < TBX; x++) {
                         u32 *sv = &tbsave[(y - TBY0) * TBX + x];
                         volatile u32 *q = (volatile u32 *)(fb + (yoff + NSY + y) * pitch + x * 4);
-                        if (*sv) { if (*q == 0) *q = *sv; *sv = 0; }
+                        if (*sv) { if (*q == 0 && !cp_at(x, y)) *q = *sv; *sv = 0; }
                     }
             }
         }

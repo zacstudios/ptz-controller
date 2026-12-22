@@ -14,7 +14,7 @@ controller on a trusted network only.
 - Export your settings on the controller's own web page, and have the manufacturer's official v0.1.9 firmware file at hand: it is the way back if something goes wrong.
 - The controller restarts, so don't do this just before an event.
 - You need a Mac with Python 3, on the same network as the controller.
-- Download `ptz-controller-addons-v1.1.5.zip` from the [latest release](https://github.com/zacstudios/ptz-controller/releases/latest) and unzip it. If macOS blocks a `.command` file: System Settings > Privacy & Security > **Open Anyway**.
+- Download `ptz-controller-addons-v1.1.6.zip` from the [latest release](https://github.com/zacstudios/ptz-controller/releases/latest) and unzip it. If macOS blocks a `.command` file: System Settings > Privacy & Security > **Open Anyway**.
 
 **Way A: install from the Mac**
 1. Right-click **Check PTZ Controller.command** and choose **Open**.
@@ -849,6 +849,7 @@ off" (3.5 s; not over an open menu; moved right, x 528, while the scene or profi
 - Live camera: preset, patrol, pattern, scene (any camera in it) and CALL HOME are held back until the same key comes again within 3 s
   (`live_gate`). CALL HOME is caught in the hook (`ptzkeys.c`) and typed by `ptzosd homelive`. The joystick runs at 60 % (`/tmp/ptzlive`),
   not while a pattern plays or is recorded.
+  Pan and tilt only, not zoom. An amber SLOW tag in the speed panel shows it (`speeds_render`; undo: `ptzosd.bak-slow`).
 - Web page: same tag; the server answers `"live":true` until the request comes with `&live=1`. "Live Protection" off
   (`/mnt/mtd/oem/etc/ptzlive.off`) keeps the tag and frame and holds nothing back.
 - Both settings are in the backup file and the restore point (`mixer`), not in location profiles.
