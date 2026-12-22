@@ -1,0 +1,1307 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="MGC Studio – PTZ Controller">
+<meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<link rel="apple-touch-icon" href="/mgc/logo.png">
+<title>MGC Studio – PTZ Controller</title>
+<style>
+  :root {
+    --bg:#f2f2f7; --card:#fff; --text:#000; --sub:#8a8a8e; --sep:rgba(60,60,67,.18); --fill:rgba(118,118,128,.12);
+    --blue:#007aff; --green:#34c759; --red:#ff3b30; --orange:#ff9500; --grey:#8e8e93; --press:rgba(0,0,0,.06);
+    --seg:#fff; --input:#000; --sheet:#f2f2f7; --shadow:0 0 0 .5px rgba(0,0,0,.04), 0 1px 2px rgba(0,0,0,.04);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#000; --card:#1c1c1e; --text:#fff; --sub:#8d8d93; --sep:rgba(84,84,88,.6); --fill:rgba(118,118,128,.24);
+            --blue:#0a84ff; --green:#30d158; --red:#ff453a; --orange:#ff9f0a; --grey:#8e8e93; --press:rgba(255,255,255,.08);
+            --seg:#636366; --input:#fff; --sheet:#1c1c1e; --shadow:none; }
+  }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html { -webkit-text-size-adjust:100%; }
+  body { margin:0; background:var(--bg); color:var(--text);
+         font:17px/1.29 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", "Segoe UI", Roboto, Arial, sans-serif;
+         letter-spacing:-.41px; -webkit-font-smoothing:antialiased;
+         padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  .wrap { max-width:720px; margin:0 auto; padding:0 20px 40px; }
+
+  /* large-title header */
+  header { padding:22px 0 6px; display:flex; align-items:center; gap:14px; }
+  header img { width:56px; height:56px; border-radius:13px; background:#fff; box-shadow:0 0 0 .5px rgba(0,0,0,.1); object-fit:contain; padding:3px; }
+  header .t { flex:1; min-width:0; }
+  header h1 { margin:0; font:700 30px/1.15 -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", sans-serif; letter-spacing:.2px; }
+  header p { margin:2px 0 0; color:var(--sub); font-size:15px; letter-spacing:-.2px; }
+  .status { display:inline-flex; align-items:center; gap:6px; font-size:13px; color:var(--sub); white-space:nowrap; }
+  .status i { width:8px; height:8px; border-radius:50%; background:var(--grey); }
+
+  /* grouped inset lists */
+  h2 { margin:30px 16px 7px; font-size:13px; font-weight:400; color:var(--sub); text-transform:uppercase; letter-spacing:-.08px; }
+  .foot { margin:7px 16px 0; font-size:13px; color:var(--sub); letter-spacing:-.08px; line-height:1.38; }
+  .group { background:var(--card); border-radius:10px; overflow:hidden; box-shadow:var(--shadow); }
+  .row { position:relative; display:flex; align-items:center; gap:12px; min-height:44px; padding:11px 16px; }
+  .row + .row::before, .row + form::before { content:""; position:absolute; top:0; left:16px; right:0; border-top:.5px solid var(--sep); }
+  .row .k { flex:1; min-width:0; }
+  .row .v { color:var(--sub); text-align:right; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .row .sub { display:block; font-size:13px; color:var(--sub); margin-top:1px; letter-spacing:-.08px; }
+  .row.tap { cursor:pointer; } .row.tap:active { background:var(--press); }
+  .chev::after { content:""; display:inline-block; width:8px; height:8px; border:solid var(--grey); border-width:2px 2px 0 0; transform:rotate(45deg); opacity:.55; margin-left:2px; flex:none; }
+  .row.action { color:var(--blue); justify-content:center; font-weight:400; }
+  .row.action.danger { color:var(--red); }
+  .row.action[aria-disabled="true"] { color:var(--grey); pointer-events:none; }
+  .icon { width:29px; height:29px; border-radius:7px; display:grid; place-items:center; color:#fff; font-size:15px; font-weight:600; flex:none; }
+  .dot { width:9px; height:9px; border-radius:50%; display:inline-block; margin-right:6px; vertical-align:1px; background:var(--grey); }
+  .dot.ok { background:var(--green); } .dot.bad { background:var(--red); }
+  .badge { display:inline-block; font-size:12px; font-weight:600; color:#fff; background:var(--blue); border-radius:6px; padding:1px 6px; margin-left:6px; vertical-align:2px; letter-spacing:0; }
+
+  /* tracking hero */
+  .hero { padding:18px 16px 16px; }
+  .hero .lbl { font-size:13px; color:var(--sub); text-transform:uppercase; letter-spacing:-.08px; }
+  .hero .cam { font:600 28px/1.2 -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif; margin:2px 0 10px; word-break:break-all; }
+  .pill { display:inline-flex; align-items:center; gap:6px; font-size:15px; font-weight:600; padding:5px 12px; border-radius:999px; background:var(--fill); color:var(--sub); }
+  .pill.on { background:rgba(52,199,89,.16); color:var(--green); } .pill.off { color:var(--text); }
+  .pill i { width:8px; height:8px; border-radius:50%; background:currentColor; }
+  .pill.sm { font-size:13px; padding:3px 10px; } .pill.none { color:var(--red); }
+  .camno { display:inline-flex; align-items:center; justify-content:center; width:24px; height:24px; border-radius:50%; background:var(--fill); color:var(--sub); font-size:13px; font-weight:600; margin-right:10px; vertical-align:1px; }
+  .camno.sel { background:var(--blue); color:#fff; }
+  .btns { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:16px; }
+  .btn { appearance:none; border:0; font-family:inherit; font-size:17px; font-weight:600; line-height:1; letter-spacing:-.41px; border-radius:12px; padding:16px 10px; cursor:pointer;
+         background:var(--fill); color:var(--blue); transition:transform .08s ease, opacity .15s; }
+  .btn:active { transform:scale(.97); opacity:.8; }
+  .btn.fill { background:var(--blue); color:#fff; } .btn.green { background:var(--green); color:#fff; } .btn.red { color:var(--red); }
+  .btn:disabled { opacity:.4; pointer-events:none; }
+
+  /* segmented control */
+  .seg { display:grid; grid-auto-flow:column; grid-auto-columns:1fr; background:var(--fill); border-radius:9px; padding:2px; position:relative; width:100%; }
+  .seg button { appearance:none; border:0; background:none; font-family:inherit; font-size:15px; font-weight:500; line-height:1; color:var(--text); padding:8px 6px; border-radius:7px; cursor:pointer; position:relative; z-index:1; letter-spacing:-.24px; }
+  .seg button.sel { background:var(--seg); box-shadow:0 3px 8px rgba(0,0,0,.12), 0 3px 1px rgba(0,0,0,.04); font-weight:600; }
+  .seg.big button { padding:11px 6px; font-size:16px; }
+
+  /* switch */
+  .sw { position:relative; width:51px; height:31px; flex:none; }
+  .sw input { opacity:0; width:100%; height:100%; margin:0; position:absolute; cursor:pointer; z-index:1; }
+  .sw span { position:absolute; inset:0; border-radius:999px; background:var(--fill); transition:background .2s; }
+  .sw span::after { content:""; position:absolute; top:2px; left:2px; width:27px; height:27px; border-radius:50%; background:#fff;
+                    box-shadow:0 3px 8px rgba(0,0,0,.15), 0 3px 1px rgba(0,0,0,.06); transition:transform .2s; }
+  .sw input:checked + span { background:var(--green); } .sw input:checked + span::after { transform:translateX(20px); }
+
+  /* inline inputs / selects */
+  .row input.in, .row select.in { flex:1.2; min-width:0; border:0; background:none; color:var(--input); font:inherit; letter-spacing:inherit; text-align:right; padding:0; outline:none; }
+  .row input.in::placeholder { color:var(--grey); opacity:.7; }
+  .row input.in:disabled { color:var(--sub); -webkit-text-fill-color:var(--sub); opacity:1; }
+  .row select.in { appearance:none; -webkit-appearance:none; color:var(--sub); cursor:pointer; direction:rtl; }
+  .row select.in option { direction:ltr; }
+  .row .k.fixed { flex:none; width:118px; }
+
+  pre { margin:0; padding:12px 16px; font:12.5px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace; letter-spacing:0; white-space:pre-wrap; word-break:break-all; max-height:240px; overflow:auto; color:var(--text); }
+  .msg { min-height:0; }
+
+  /* sheet + alert */
+  .scrim { position:fixed; inset:0; background:rgba(0,0,0,.4); display:none; align-items:flex-end; justify-content:center; z-index:20; animation:fade .2s; }
+  .scrim.show { display:flex; }
+  @media (min-width:640px) { .scrim { align-items:center; } }
+  .sheet { background:var(--sheet); width:100%; max-width:560px; border-radius:12px 12px 0 0; padding:0 0 calc(24px + env(safe-area-inset-bottom)); max-height:92vh; overflow:auto; animation:up .28s cubic-bezier(.2,.9,.3,1); }
+  @media (min-width:640px) { .sheet { border-radius:14px; padding-bottom:24px; } }
+  .sheet .bar { display:grid; grid-template-columns:1fr auto 1fr; align-items:center; padding:14px 16px 6px; }
+  .sheet .bar b { font-weight:600; } .sheet .bar .l { color:var(--blue); cursor:pointer; } .sheet .bar .r { color:var(--blue); font-weight:600; text-align:right; cursor:pointer; }
+  .sheet .bar .r.off { color:var(--grey); pointer-events:none; }
+  .sheet .body { padding:0 16px; }
+  .alert { width:270px; background:rgba(242,242,247,.94); -webkit-backdrop-filter:blur(20px); backdrop-filter:blur(20px); border-radius:14px; text-align:center; overflow:hidden; animation:pop .2s; align-self:center; }
+  @media (prefers-color-scheme: dark) { .alert { background:rgba(44,44,46,.94); } }
+  .alert .ab { padding:19px 16px 16px; }
+  .alert .ab > b { display:block; font-size:17px; font-weight:600; margin-bottom:4px; }
+  .alert .ab div { font-size:13px; line-height:1.35; letter-spacing:-.08px; }
+  .alert .ab a { color:var(--blue); }
+  .alert .bt { display:flex; border-top:.5px solid var(--sep); }
+  .alert .bt.stack { flex-direction:column; } .alert .bt.stack button { border-left:0; flex:none; width:100%; min-height:44px; } .alert .bt.stack button + button { border-top:.5px solid var(--sep); }
+  .alert .bt button { flex:1; appearance:none; border:0; background:none; font-family:inherit; font-size:17px; font-weight:400; line-height:1.2; color:var(--blue); padding:12px 8px; cursor:pointer; }
+  .alert .bt button + button { border-left:.5px solid var(--sep); }
+  .alert .bt button.strong { font-weight:600; } .alert .bt button.danger { color:var(--red); }
+  .alert .bt button:active { background:var(--press); }
+  .toast { position:fixed; left:50%; bottom:calc(24px + env(safe-area-inset-bottom)); transform:translate(-50%, 20px); opacity:0; pointer-events:none;
+           background:rgba(30,30,30,.88); color:#fff; font-size:15px; padding:11px 18px; border-radius:14px; transition:all .25s; z-index:30; max-width:90vw; text-align:center;
+           -webkit-backdrop-filter:blur(20px); backdrop-filter:blur(20px); }
+  .toast.show { opacity:1; transform:translate(-50%, 0); }
+  @keyframes fade { from { opacity:0; } } @keyframes up { from { transform:translateY(40px); opacity:.6; } } @keyframes pop { from { transform:scale(1.12); opacity:0; } }
+  .spin { width:20px; height:20px; border-radius:50%; border:2.5px solid var(--fill); border-top-color:var(--sub); animation:rot .8s linear infinite; flex:none; }
+  @keyframes rot { to { transform:rotate(360deg); } }
+  .row.dim { opacity:.45; pointer-events:none; }
+  /* patrol editor */
+  .stops { display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding:12px 16px; min-height:58px; }
+  .stops .none { color:var(--sub); }
+  .chip { display:inline-flex; align-items:center; gap:6px; background:var(--blue); color:#fff; font-weight:600; font-size:16px; border-radius:999px; padding:6px 8px 6px 12px; cursor:pointer; }
+  .chip b { width:18px; height:18px; border-radius:50%; background:rgba(255,255,255,.3); display:grid; place-items:center; font-size:12px; font-weight:700; }
+  .arrow { color:var(--sub); font-size:14px; }
+  .keys { display:grid; grid-template-columns:repeat(4, 1fr); gap:8px; padding:12px; }
+  .keys button { appearance:none; border:0; font-family:inherit; font-size:20px; font-weight:600; padding:14px 0; border-radius:12px; background:var(--fill); color:var(--text); cursor:pointer; }
+  .keys button:active { transform:scale(.96); background:var(--press); }
+  .keys button.wide { grid-column:span 2; font-size:16px; color:var(--blue); }
+  .stop .x { appearance:none; border:0; background:var(--fill); color:var(--red); width:30px; height:30px; border-radius:50%; font-size:15px; font-weight:700; cursor:pointer; flex:none; }
+  .stop select.in { flex:none; width:auto; max-width:150px; }
+  .stop .opts { display:flex; gap:14px; margin-top:4px; font-size:14px; color:var(--sub); flex-wrap:wrap; }
+  .stop .opts label { display:inline-flex; align-items:center; gap:4px; }
+  .stop .opts select { appearance:none; -webkit-appearance:none; border:0; background:var(--fill); color:var(--blue); font:inherit; font-size:14px; border-radius:7px; padding:3px 8px; cursor:pointer; }
+  .pnum { width:29px; height:29px; border-radius:50%; display:grid; place-items:center; font-weight:700; font-size:15px; flex:none; background:var(--fill); color:var(--sub); }
+  .pnum.set { background:#0f9e8a; color:#fff; }
+  .pnum.rec { background:#d9480f; color:#fff; }
+  .playb { appearance:none; border:0; flex:none; width:34px; height:34px; border-radius:50%; background:var(--fill); color:var(--blue); font-size:14px; cursor:pointer; display:grid; place-items:center; margin-left:8px; }
+  .playb:active { background:var(--press); }
+  .nowplay { display:flex; align-items:center; gap:10px; }
+  .nowplay .bar2 { flex:1; height:6px; border-radius:3px; background:var(--fill); overflow:hidden; }
+  .nowplay .bar2 i { display:block; height:100%; width:0; background:#f59f00; transition:width .5s linear; }
+  .stopb { appearance:none; border:0; border-radius:9px; padding:7px 14px; font:inherit; font-size:15px; font-weight:600; background:var(--red); color:#fff; cursor:pointer; }
+  .keys.small button { font-size:18px; padding:11px 0; }
+  .keys button.pic { position:relative; padding:0; aspect-ratio:16/9; background-size:cover; background-position:center; color:#fff; overflow:hidden; }
+  .keys button.pic span { position:absolute; left:5px; top:4px; font-size:14px; font-weight:700; background:rgba(0,0,0,.55); border-radius:6px; padding:1px 6px; }
+  .picgrid { display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:10px; padding:12px; }
+  .picgrid button { appearance:none; border:0; padding:0; border-radius:10px; overflow:hidden; background:var(--fill); cursor:pointer; text-align:left; font:inherit; color:var(--text); }
+  .picgrid img { display:block; width:100%; aspect-ratio:16/9; object-fit:cover; background:#000; }
+  .picgrid span { display:block; padding:6px 9px; font-size:14px; font-weight:600; }
+  .picgrid button:active { transform:scale(.98); }
+  footer { text-align:center; color:var(--sub); font-size:12px; margin-top:34px; }
+  @media (max-width:420px) { .wrap { padding:0 16px 32px; } header h1 { font-size:26px; } .row .k.fixed { width:104px; } }
+
+  /* ---- app shell: top bar, pages, bottom tab bar ---- */
+  body { padding-top:0; padding-bottom:0; }
+  .topbar { position:sticky; top:0; z-index:10; display:flex; align-items:center; gap:10px; padding:calc(10px + env(safe-area-inset-top)) 16px 10px;
+            background:color-mix(in srgb, var(--bg) 82%, transparent); -webkit-backdrop-filter:blur(20px); backdrop-filter:blur(20px); border-bottom:.5px solid var(--sep); }
+  .topbar img { width:34px; height:34px; border-radius:8px; background:#fff; object-fit:contain; padding:2px; box-shadow:0 0 0 .5px rgba(0,0,0,.1); }
+  .topbar .t { flex:1; min-width:0; display:flex; flex-direction:column; }
+  .topbar .t b { font:700 22px/1.1 -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif; letter-spacing:.2px; }
+  .topbar .t span { font-size:12px; color:var(--sub); letter-spacing:-.05px; }
+  .wrap { padding:4px 16px calc(96px + env(safe-area-inset-bottom)); }
+  .page h2:first-child { margin-top:18px; }
+  .camstrip { margin:14px 0 12px; }
+  .camstrip.sticky { position:sticky; top:calc(57px + env(safe-area-inset-top)); z-index:5; background:var(--bg); padding:10px 0 8px; margin:0 0 6px; }
+  .herohead { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; }
+  .hero .cam { font-size:24px; margin:2px 0 0; }
+  .scenes { display:grid; grid-template-columns:1fr 1fr; gap:10px; padding:12px; }
+  .scenes button { appearance:none; border:0; border-radius:12px; background:var(--fill); color:var(--text); font:inherit; font-size:16px; font-weight:600; padding:14px 10px; cursor:pointer; text-align:left; }
+  .scenes button span { display:block; font-size:12px; font-weight:400; color:var(--sub); margin-top:2px; }
+  .scenes button.add { color:var(--blue); text-align:center; }
+  .scenes button[data-sc] { display:flex; flex-direction:column; justify-content:flex-start; }
+  .scenes .th { display:flex; gap:4px; margin:-4px -2px 8px; aspect-ratio:16/9; }
+  .scenes .th i { flex:1; border-radius:8px; background:var(--press) center/cover no-repeat; position:relative; font-style:normal; font-size:11px; font-weight:500; color:var(--sub); display:grid; place-items:center; overflow:hidden; }
+  .scenes .th i b { position:absolute; left:4px; bottom:4px; background:rgba(0,0,0,.62); color:#fff; font-size:10px; font-weight:600; padding:1px 6px; border-radius:6px; max-width:calc(100% - 8px); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .scenes button.edit { grid-column:1 / -1; padding:8px; font-size:15px; font-weight:400; color:var(--blue); background:none; text-align:center; }
+  .scenes button:active { transform:scale(.97); background:var(--press); }
+  .preview { position:relative; border-radius:12px; overflow:hidden; background:#000; aspect-ratio:16/9; margin-bottom:12px; }
+  .preview img { display:block; width:100%; height:100%; object-fit:cover; }
+  .preview span { position:absolute; left:10px; bottom:8px; font-size:12px; color:#fff; background:rgba(0,0,0,.5); border-radius:6px; padding:2px 7px; }
+  .preview button { position:absolute; right:8px; bottom:8px; appearance:none; border:0; width:34px; height:34px; border-radius:50%; background:rgba(0,0,0,.5); color:#fff; font-size:12px; cursor:pointer; }
+  .hero .camip { display:block; font-size:13px; font-weight:400; color:var(--sub); margin-top:2px; letter-spacing:-.08px; }
+  .btns.pad { margin:0; padding:12px; }
+  .tiles { display:grid; grid-template-columns:1fr 1fr; gap:10px; padding:12px; }
+  .tile { appearance:none; border:0; border-radius:12px; background:var(--fill); color:var(--text); font:inherit; padding:12px 8px; cursor:pointer; display:flex; flex-direction:column; align-items:center; gap:2px; }
+  .tile b { font-size:20px; color:var(--blue); letter-spacing:.5px; } .tile span { font-size:13px; color:var(--sub); }
+  .tile:active { transform:scale(.97); background:var(--press); }
+  .qrow { display:flex; align-items:center; gap:10px; }
+  .qrow .k { flex:1; }
+  .tabbar { position:fixed; left:0; right:0; bottom:0; z-index:15; display:grid; grid-template-columns:repeat(4, 1fr);
+            padding:6px 8px calc(6px + env(safe-area-inset-bottom)); border-top:.5px solid var(--sep);
+            background:color-mix(in srgb, var(--card) 85%, transparent); -webkit-backdrop-filter:blur(20px); backdrop-filter:blur(20px); }
+  .tabbar button { appearance:none; border:0; background:none; font:inherit; font-size:11px; font-weight:500; letter-spacing:.1px; color:var(--grey); display:flex; flex-direction:column; align-items:center; gap:3px; padding:4px 0; cursor:pointer; }
+  .tabbar svg { width:26px; height:26px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+  .tabbar button.sel { color:var(--blue); }
+  .tabbar button.sel svg rect, .tabbar button.sel svg circle { fill:currentColor; fill-opacity:.18; }
+  .backbtn { appearance:none; border:0; background:none; color:var(--blue); font:inherit; font-size:17px; padding:14px 0 0; cursor:pointer; }
+  @media (min-width:760px) { .tabbar { left:50%; right:auto; transform:translateX(-50%); width:520px; bottom:14px; border-radius:18px; border:.5px solid var(--sep); padding-bottom:6px; box-shadow:0 8px 30px rgba(0,0,0,.12); } }
+  .toast { bottom:calc(84px + env(safe-area-inset-bottom)); }
+</style>
+</head>
+<body>
+<div class="topbar">
+  <img src="/mgc/logo.png" alt="">
+  <div class="t"><b id="pagetitle">Live</b><span>MGC Studio – PTZ Controller</span></div>
+  <span class="status"><i id="dot"></i><span id="conn">Connecting…</span></span>
+</div>
+
+<div class="wrap">
+
+<!-- ===================== LIVE ===================== -->
+<section class="page" id="pg-live">
+  <div class="camstrip"><div class="seg big" id="camseg"></div></div>
+
+  <div class="preview" id="pvbox"><img id="pv" alt=""><span id="pvnote">Preview</span><button id="pvbtn" aria-label="Pause preview">❚❚</button></div>
+
+  <div class="group hero">
+    <div class="herohead">
+      <div><div class="lbl">Selected camera</div><div class="cam" id="cam">–</div></div>
+      <span class="pill" id="track"><i></i><span>Unknown</span></span>
+    </div>
+    <div class="btns">
+      <button class="btn green" data-act="on">Tracking On</button>
+      <button class="btn" data-act="off">Tracking Off</button>
+    </div>
+  </div>
+
+  <div class="group" id="nowplay" style="display:none;margin-top:12px">
+    <div class="row nowplay"><span class="k" id="np-t">Playing</span><span class="bar2"><i id="np-bar"></i></span><button class="stopb" id="np-stop">Stop</button></div>
+  </div>
+
+  <h2>Scenes</h2>
+  <div class="group"><div class="scenes" id="scenes"></div></div>
+  <div class="foot">One tap sends every camera to its preset.</div>
+
+  <h2>Presets <span id="cc-cam" style="text-transform:none"></span></h2>
+  <div class="group"><div class="keys small" id="gokeys"></div></div>
+
+  <h2>Quick Play</h2>
+  <div class="group" id="quick"><div class="row"><span class="k" style="color:var(--sub)">Loading…</span></div></div>
+
+  <h2>Lens &amp; Screen</h2>
+  <div class="group">
+    <div class="tiles">
+      <button class="tile" id="cc-af"><b>AF</b><span>Auto Focus</span></button>
+      <button class="tile" id="cc-ai"><b>AE</b><span>Auto Exposure</span></button>
+    </div>
+    <div class="row"><span class="k">Framing Grid</span><label class="sw"><input type="checkbox" id="cc-grid"><span></span></label></div>
+    <div class="row"><span class="k">Lens Display</span><label class="sw"><input type="checkbox" id="cc-lens"><span></span></label></div>
+    <div class="row"><span class="k">Slower Pan When Zoomed<span class="sub" id="cc-zsub">Joystick eases off as you zoom in</span></span><label class="sw"><input type="checkbox" id="cc-zs"><span></span></label></div>
+  </div>
+  <div class="foot">On the controller: hold <b>.</b> for the grid, hold <b>CLEAR</b> for the lens display.</div>
+
+  <h2>All Cameras</h2>
+  <div class="group"><div id="trkall"><div class="row"><span class="k" style="color:var(--sub)">Loading…</span></div></div><div class="btns pad">
+    <button class="btn" data-act="allon" style="color:var(--green)">Tracking All On</button>
+    <button class="btn" data-act="alloff">Tracking All Off</button>
+  </div></div>
+  <div class="foot">Tracking of every camera, checked every 2 s. Buttons: same as holding F1 or F2 on the controller.</div>
+</section>
+
+<!-- ===================== MOVES ===================== -->
+<section class="page" id="pg-moves" hidden>
+  <div class="camstrip sticky">
+    <div class="seg big" id="pcamseg"></div>
+    <div class="seg" id="mseg" style="margin-top:8px"><button data-m="patrols" class="sel">Patrols</button><button data-m="patterns">Patterns</button><button data-m="presets">Presets</button></div>
+  </div>
+  <div class="foot" id="mcamnote" style="margin-top:0"></div>
+
+  <div id="m-patrols">
+    <div class="group" id="plist"><div class="row"><span class="k" style="color:var(--sub)">Loading…</span></div></div>
+    <div class="group" style="margin-top:12px">
+      <div class="row"><span class="k">Time per Step<span class="sub">Stay at each preset, unless a stop sets its own</span></span>
+        <select class="in" id="p-step"></select><span class="chev"></span></div>
+    </div>
+    <div class="foot">Tap a patrol to edit it, ▶ to play. On the controller: <b>CALL PATROL</b> then its number (hold the number to loop).</div>
+  </div>
+
+  <div id="m-patterns" hidden>
+    <div class="group" id="tlist"><div class="row"><span class="k" style="color:var(--sub)">Loading…</span></div></div>
+    <div class="foot">Record on the controller: <b>SET PATTERN</b>, the number, move the joystick, then <b>SET PATTERN</b> (or ENTER). Play: <b>CALL PATTERN</b> then its number.</div>
+  </div>
+
+  <div id="m-presets" hidden>
+    <div class="group" id="pp-gridwrap" style="margin-bottom:12px"><div class="picgrid" id="pp-grid"></div></div>
+    <div class="group">
+      <div class="row"><span class="k">Known spots<span class="sub" id="pp-list">–</span></span><span class="v" id="pp-n">–</span></div>
+      <div class="row" id="pp-prog" style="display:none"><span class="spin"></span><span class="k" id="pp-progt">Learning…</span><button class="stopb" id="pp-stop">Stop</button></div>
+      <div class="row action tap" id="pp-learn">Learn Presets…</div>
+      <div class="row action danger tap" id="pp-write" aria-disabled="true">Write Spots Back to Camera…</div>
+    </div>
+    <div class="foot">The controller notes each preset's exact spot for slow patrol moves and backups. It learns one whenever you save it with SET PRESET, or a patrol goes there. <b>Learn</b> visits them all (the camera moves). <b>Write Back</b> restores them into a reset or replaced camera.</div>
+  </div>
+</section>
+
+<!-- ===================== CAMERAS ===================== -->
+<section class="page" id="pg-cams" hidden>
+  <div class="group" id="camlist"><div class="row"><span class="k" style="color:var(--sub)">Loading…</span></div></div>
+  <div class="group" style="margin-top:12px">
+    <div class="row action tap" id="searchcam">Search Network for Cameras</div>
+    <div class="row action tap" id="addcam">Add Camera Manually</div>
+  </div>
+  <div class="foot">M1 and M2 pick Camera 1 and 2; any camera can be picked with CAM, its number, ENTER.</div>
+</section>
+
+<!-- ===================== SETTINGS ===================== -->
+<section class="page" id="pg-settings" hidden>
+  <div class="group">
+    <div class="row tap chev" data-sub="net"><span class="icon" style="background:var(--blue)">⌁</span><span class="k">Network<span class="sub" id="sum-net">–</span></span></div>
+    <div class="row tap chev" data-sub="gen"><span class="icon" style="background:var(--grey)">⚙︎</span><span class="k">General<span class="sub">Language, key sounds</span></span></div>
+    <div class="row tap chev" data-sub="prof"><span class="icon" style="background:var(--blue)">◎</span><span class="k">Location Profiles<span class="sub" id="sum-prof">Church, other places</span></span></div>
+    <div class="row tap chev" data-sub="bk"><span class="icon" style="background:var(--green)">⇩</span><span class="k">Backup<span class="sub">Save, download, restore, firmware</span></span></div>
+    <div class="row tap chev" data-sub="st"><span class="icon" style="background:var(--orange)">♥︎</span><span class="k">Status &amp; Logs<span class="sub" id="sum-st">–</span></span></div>
+  </div>
+  <div class="group" style="margin-top:20px"><div class="row action danger tap" id="restart">Restart Controller</div></div>
+
+  <div class="subpage" id="sub-net" hidden>
+    <h2>Network</h2>
+    <div class="group" id="netgroup">
+      <div class="row"><div class="seg" id="netseg"><button data-t="0">DHCP</button><button data-t="1">Static</button></div></div>
+      <div class="row"><span class="k fixed">IP Address</span><input class="in" id="n-ip" inputmode="decimal" autocomplete="off" spellcheck="false"></div>
+      <div class="row"><span class="k fixed">Subnet Mask</span><input class="in" id="n-mask" inputmode="decimal" autocomplete="off" spellcheck="false"></div>
+      <div class="row"><span class="k fixed">Router</span><input class="in" id="n-gw" inputmode="decimal" autocomplete="off" spellcheck="false"></div>
+      <div class="row"><span class="k fixed">DNS</span><input class="in" id="n-dns" inputmode="decimal" autocomplete="off" spellcheck="false"></div>
+      <div class="row"><span class="k">MAC Address</span><span class="v" id="n-mac">–</span></div>
+    </div>
+    <div class="group" style="margin-top:12px"><div class="row action tap" id="netapply" aria-disabled="true">Apply Network Settings</div></div>
+    <div class="foot" id="netfoot"></div>
+  </div>
+
+  <div class="subpage" id="sub-gen" hidden>
+    <h2>General</h2>
+    <div class="group">
+      <div class="row"><span class="k">Language</span>
+        <select class="in" id="s-lang"><option value="1">English</option><option value="0">简体中文</option><option value="2">Русский</option></select><span class="chev"></span></div>
+      <div class="row"><span class="k">Key Sounds</span><label class="sw"><input type="checkbox" id="s-sound"><span></span></label></div>
+      <div class="row"><span class="k">Firmware</span><span class="v" id="s-ver">–</span></div>
+    </div>
+    <div class="foot">Language and key sounds take effect after a restart.</div>
+  </div>
+
+  <div class="subpage" id="sub-prof" hidden>
+    <h2>Profiles</h2>
+    <div class="group" id="pf-list"><div class="row"><span class="k" style="color:var(--sub)">Loading…</span></div></div>
+    <div class="foot" id="pf-foot"></div>
+    <div class="group" style="margin-top:12px"><div class="row action tap" id="pf-new">Save Current Setup as New Profile…</div></div>
+    <div class="group" style="margin-top:12px" id="pf-backwrap" hidden><div class="row action tap" id="pf-back">Go Back to Before the Last Switch</div></div>
+    <h2>On the Controller Now</h2>
+    <div class="group" id="pf-now"></div>
+    <div class="foot">A profile keeps the patrols, patterns, scenes, preset positions and pictures, grid, lens display and Slower Pan When Zoomed for one place. The presets themselves are stored in the cameras, so only positions the controller has learnt can go into a profile: use Moves › Presets › Learn Presets for each camera before you save. The camera list and network are not changed.</div>
+  </div>
+
+  <div class="subpage" id="sub-bk" hidden>
+    <h2>Save a Backup</h2>
+    <div class="group">
+      <div class="row tap" id="rp-save"><span class="icon" style="background:var(--blue)">⇪</span><span class="k">Save on Controller<span class="sub" id="rp-sub">–</span></span><span class="v" id="rp-sum">–</span></div>
+      <a class="row tap" id="bk-dl" href="/cgi-bin/mgc.cgi?action=backup" download="ptz-controller-backup.tgz" style="color:inherit;text-decoration:none"><span class="icon" style="background:var(--green)">⇩</span><span class="k">Download to This Phone or Computer<span class="sub">A small file to keep safe</span></span></a>
+    </div>
+    <h2>Restore</h2>
+    <div class="group">
+      <div class="row action tap" id="rp-restore" aria-disabled="true">Restore from Controller Copy</div>
+      <label class="row action tap" style="cursor:pointer">Restore from a File…<input type="file" id="bk-file" accept=".tgz,.gz,application/gzip" style="display:none"></label>
+    </div>
+    <div class="foot" id="rp-foot"></div>
+    <div class="foot">Both keep everything: cameras, network, language, key sounds, patrols, patterns and preset spots. The copy on the controller survives a factory reset; the file also covers a broken or replaced controller. The file holds the camera passwords, so keep it private.</div>
+    <h2>Firmware</h2>
+    <div class="group">
+      <a class="row tap chev" href="/factory.html" style="color:inherit;text-decoration:none"><span class="k">Export, Import &amp; Upgrade<span class="sub">The manufacturer's settings page</span></span></a>
+    </div>
+  </div>
+
+  <div class="subpage" id="sub-st" hidden>
+    <h2>Controller</h2>
+    <div class="group">
+      <div class="row"><span class="k">Screen program</span><span class="v" id="h-screen">–</span></div>
+      <div class="row"><span class="k">Button add-on</span><span class="v" id="h-addon">–</span></div>
+      <div class="row"><span class="k">Watchdog</span><span class="v" id="h-wd">–</span></div>
+      <div class="row"><span class="k">Controller program</span><span class="v" id="h-kb">–</span></div>
+      <div class="row"><span class="k">Up since boot</span><span class="v" id="h-up">–</span></div>
+      <div class="row"><span class="k">Boot number</span><span class="v" id="h-boot">–</span></div>
+      <div class="row"><span class="k">Clock</span><span class="v" id="h-clock">–</span></div>
+    </div>
+    <h2>Recent Activity</h2>
+    <div class="group"><pre id="presses">–</pre></div>
+    <h2>Crash Log <span id="crashcount"></span></h2>
+    <div class="group"><pre id="crashlog">–</pre></div>
+    <div class="foot"><a href="/cgi-bin/mgc.cgi?action=crashlog" target="_blank" style="color:var(--blue);text-decoration:none">Full log with kernel messages</a></div>
+  </div>
+</section>
+
+</div>
+
+<nav class="tabbar">
+  <button data-tab="live" class="sel"><svg viewBox="0 0 24 24"><rect x="2.5" y="6" width="13" height="12" rx="3"/><path d="M15.5 10.5l5-3v9l-5-3z"/></svg><span>Live</span></button>
+  <button data-tab="moves"><svg viewBox="0 0 24 24"><path d="M4 17c3-8 6-8 8-4s5 4 8-4"/><circle cx="4" cy="17" r="1.6"/><circle cx="20" cy="9" r="1.6"/></svg><span>Moves</span></button>
+  <button data-tab="cams"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6.5" rx="2"/><rect x="3" y="13.5" width="18" height="6.5" rx="2"/></svg><span>Cameras</span></button>
+  <button data-tab="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.6M12 18.6v2.6M2.8 12h2.6M18.6 12h2.6M5.5 5.5l1.8 1.8M16.7 16.7l1.8 1.8M5.5 18.5l1.8-1.8M16.7 7.3l1.8-1.8"/></svg><span>Settings</span></button>
+</nav>
+
+<!-- camera sheet -->
+<div class="scrim" id="camsheet">
+  <div class="sheet" role="dialog" aria-modal="true">
+    <div class="bar"><span class="l" id="c-cancel">Cancel</span><b id="c-title">Add Camera</b><span class="r" id="c-save">Save</span></div>
+    <div class="body">
+      <h2 style="margin-top:14px">Camera</h2>
+      <div class="group">
+        <div class="row"><span class="k fixed">Number</span><input class="in" id="f-id" inputmode="numeric" placeholder="Automatic" autocomplete="off"></div>
+        <div class="row"><span class="k fixed">IP Address</span><input class="in" id="f-ip" inputmode="decimal" placeholder="192.168.0.50" autocomplete="off" spellcheck="false"></div>
+        <div class="row"><span class="k fixed">Port</span><input class="in" id="f-port" inputmode="numeric" autocomplete="off"></div>
+      </div>
+      <h2>Login</h2>
+      <div class="group">
+        <div class="row"><span class="k fixed">User</span><input class="in" id="f-user" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
+        <div class="row"><span class="k fixed">Password</span><input class="in" id="f-pass" type="password" autocomplete="new-password"></div>
+      </div>
+      <div class="foot" id="f-note"></div>
+      <div class="group" style="margin-top:28px" id="f-delwrap"><div class="row action danger tap" id="f-del">Delete Camera</div></div>
+    </div>
+  </div>
+</div>
+
+<!-- patrol sheet -->
+<div class="scrim" id="scsheet">
+  <div class="sheet" role="dialog" aria-modal="true">
+    <div class="bar"><span class="l" id="sc-cancel">Cancel</span><b id="sc-title">Scene</b><span class="r" id="sc-save">Save</span></div>
+    <div class="body">
+      <h2 style="margin-top:14px">Name</h2>
+      <div class="group"><div class="row"><input class="in" id="sc-name" maxlength="24" placeholder="e.g. Sermon" style="text-align:left" autocomplete="off"></div></div>
+      <h2>Preset for each camera</h2>
+      <div class="group" id="sc-cams"></div>
+      <div class="foot">"Stay" leaves that camera where it is.</div>
+      <div class="group" style="margin-top:20px" id="sc-delwrap"><div class="row action danger tap" id="sc-del">Delete Scene</div></div>
+    </div>
+  </div>
+</div>
+
+<div class="scrim" id="patsheet">
+  <div class="sheet" role="dialog" aria-modal="true">
+    <div class="bar"><span class="l" id="pe-cancel">Cancel</span><b id="pe-title">Patrol 1</b><span class="r" id="pe-save">Save</span></div>
+    <div class="body">
+      <h2 style="margin-top:14px" id="pe-sub">Stops in order</h2>
+      <div class="group" id="pe-stops"></div>
+      <div class="foot"><b>Move</b> is how fast the camera travels to that stop; <b>Stay</b> is how long it holds there once it arrives ("Standard" uses Time per Step). Slow moves need the controller to know the preset's exact spot: it learns it when you save the preset with SET PRESET, or the first time a patrol goes there at Normal speed.</div>
+      <h2>Add a preset</h2>
+      <div class="group"><div class="keys" id="pe-keys"></div></div>
+      <div class="foot" id="pe-note">Tap the presets in the order the camera should visit them.</div>
+      <div class="group" style="margin-top:28px" id="pe-delwrap"><div class="row action danger tap" id="pe-del">Delete Patrol</div></div>
+    </div>
+  </div>
+</div>
+
+<!-- search sheet -->
+<div class="scrim" id="searchsheet">
+  <div class="sheet" role="dialog" aria-modal="true">
+    <div class="bar"><span class="l" id="s-close">Close</span><b>Search Network</b><span class="r" id="s-again">Search Again</span></div>
+    <div class="body">
+      <h2 style="margin-top:14px" id="s-head">Cameras Found</h2>
+      <div class="group" id="s-list"></div>
+      <div class="foot">Finds cameras that answer ONVIF discovery on the controller's network. Tap one to add it, then check the port and login.</div>
+    </div>
+  </div>
+</div>
+
+<!-- alert -->
+<div class="scrim" id="alert"><div class="alert" role="alertdialog" aria-modal="true"><div class="ab"><b id="a-t"></b><div id="a-m"></div></div><div class="bt" id="a-b"></div></div></div>
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const api = q => fetch('/cgi-bin/mgc.cgi?action=' + q, {cache:'no-store'}).then(r => r.json());
+const post = (q, f) => fetch('/cgi-bin/mgc.cgi?action=' + q, {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'},
+                                body:new URLSearchParams(f).toString(), cache:'no-store'}).then(r => r.json());
+function esc(t) { return String(t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function dur(s) { const d = Math.floor(s/86400), h = Math.floor(s%86400/3600), m = Math.floor(s%3600/60); return (d ? d + ' d ' : '') + (h ? h + ' h ' : '') + m + ' min'; }
+function health(el, ok, good, bad) { el.innerHTML = '<span class="dot ' + (ok ? 'ok' : 'bad') + '"></span>' + (ok ? good : bad); }
+
+let tt;
+function toast(t, long) { const e = $('toast'); e.textContent = t; e.classList.add('show'); clearTimeout(tt); tt = setTimeout(() => e.classList.remove('show'), long ? 5000 : 2600); }
+
+/* iOS-style alert: buttons = [{t:'Cancel'}, {t:'Delete', danger:true, strong:true, fn}] */
+function alertBox(title, msgHtml, buttons) {
+  $('a-t').textContent = title; $('a-m').innerHTML = msgHtml || '';
+  const b = $('a-b'); b.innerHTML = '';
+  b.classList.toggle('stack', !!buttons && buttons.length > 2 && buttons.some(x => x.t.length > 10));
+  (buttons || [{t:'OK', strong:true}]).forEach(x => {
+    const e = document.createElement('button'); e.textContent = x.t;
+    if (x.strong) e.className = 'strong'; if (x.danger) e.className += ' danger';
+    e.onclick = () => { $('alert').classList.remove('show'); if (x.fn) x.fn(); };
+    b.appendChild(e);
+  });
+  $('alert').classList.add('show');
+}
+
+/* ---------- status ---------- */
+let selectedIp = '', online = false, lastFull = 0, trkKey = '';
+/* every camera's tracking state (All Cameras card); redrawn only when something changed */
+const trkSeen = {};   /* one lost message is not "No answer": keep the last state for 6 s */
+function trkRender(list, sel) {
+  list = list.map(x => {
+    const p = trkSeen[x.ip];
+    if (x.t !== 'none') { trkSeen[x.ip] = { t: x.t, at: Date.now() }; return x; }
+    return p && Date.now() - p.at < 6000 ? Object.assign({}, x, { t: p.t }) : x;
+  });
+  const key = JSON.stringify(list) + '|' + sel + '|' + cams.map(c => c.ip + c.name).join();
+  if (key === trkKey) return;
+  trkKey = key;
+  $('trkall').innerHTML = list.length ? list.map(x => {
+    const c = cams.find(k => k.ip === x.ip) || { id: x.id }, cls = x.t === 'on' ? ' on' : x.t === 'off' ? ' off' : ' none';
+    return '<div class="row"><span class="k"><span class="camno' + (x.ip === sel ? ' sel' : '') + '">' + esc(x.id) + '</span>' + esc(camName(c)) +
+      '</span><span class="pill sm' + cls + '"><i></i><span>' + (x.t === 'on' ? 'Tracking On' : x.t === 'off' ? 'Tracking Off' : 'No answer') + '</span></span></div>';
+  }).join('') : '<div class="row"><span class="k" style="color:var(--sub)">Not known yet</span></div>';
+}
+async function refresh() {
+  try {
+    const full = tab === 'settings' || !lastFull || Date.now() - lastFull > 30000;   /* health + logs: Settings, or every 30 s */
+    const s = await api(full ? 'status' : 'status&lite=1');
+    if (full) lastFull = Date.now();
+    online = true;
+    $('dot').style.background = 'var(--green)'; $('conn').textContent = 'Connected';
+    { const c = cams.find(x => x.ip === s.camera); $('cam').innerHTML = c && c.name ? esc(c.name) + '<span class="camip">' + esc(s.camera) + '</span>' : esc(s.camera || 'None'); }
+    const t = $('track'), on = s.tracking === 'on', off = s.tracking === 'off';
+    t.className = 'pill' + (on ? ' on' : off ? ' off' : '');
+    t.querySelector('span').textContent = on ? 'Tracking On' : off ? 'Tracking Off' : 'Tracking Unknown';
+    trkRender(s.tracks || [], s.camera);
+    if (s.presses) {
+      health($('h-screen'), s.screen_running, 'Running', 'Not running');
+      health($('h-addon'), s.addon_loaded, 'Loaded', 'Not loaded');
+      health($('h-wd'), s.watchdog, 'Running', 'Not running');
+      health($('h-kb'), s.controller_running, 'Running', 'Stopped – power-cycle');
+      $('h-up').textContent = dur(s.uptime);
+      $('h-boot').textContent = s.boot || '?';
+      if (s.time) { const d = new Date(s.time * 1000); health($('h-clock'), d.getFullYear() >= 2024, d.toLocaleString([], {dateStyle:'medium', timeStyle:'short'}), 'Not set yet (needs internet)'); }
+      $('presses').textContent = s.presses.length ? s.presses.slice().reverse().join('\n') : 'Nothing yet since the controller started.';
+      $('crashcount').textContent = '· ' + s.crashes;
+      $('crashlog').textContent = s.crashlog.length ? s.crashlog.slice().reverse().join('\n') : 'Nothing logged yet.';
+    }
+    if (s.camera !== selectedIp) { selectedIp = s.camera; camsRender(); quickLoad(); movesNote(); goPics = {}; goRender(); goPicsLoad(); }
+    if (s.presses) $('sum-st').textContent = (s.screen_running && s.addon_loaded && s.watchdog && s.controller_running ? 'All running' : 'Something is not running') + ' · boot ' + (s.boot || '?');
+    ccStatus(s);
+  } catch (e) {
+    online = false;
+    $('dot').style.background = 'var(--red)'; $('conn').textContent = 'Not reachable';
+  }
+}
+
+document.querySelectorAll('[data-act]').forEach(b => b.addEventListener('click', async () => {
+  const act = b.dataset.act;
+  document.querySelectorAll('[data-act]').forEach(x => x.disabled = true);
+  try {
+    const r = await api(act);
+    if (!r.ok) toast(r.error || 'Something went wrong');
+    else if (act.startsWith('all')) toast('Tracking ' + (act === 'allon' ? 'on' : 'off') + ' sent to all ' + r.count + ' cameras');
+    else toast('Tracking ' + (act === 'on' ? 'on' : 'off') + ' sent to ' + r.camera);
+  } catch (e) { toast('Could not reach the controller'); }
+  setTimeout(() => { document.querySelectorAll('[data-act]').forEach(x => x.disabled = false); refresh(); }, 1500);
+}));
+
+/* ---------- cameras ---------- */
+let cams = [], editing = 0;
+function camName(c) { return c ? (c.name || 'Camera ' + c.id) : ''; }
+function camsRender() {
+  const g = $('camlist');
+  const seg = $('camseg');
+  const sh = cams.length ? cams.map(c => '<button data-cam="' + c.id + '" class="' + (c.ip === selectedIp ? 'sel' : '') + '">' + esc(camName(c)) + '</button>').join('')
+                         : '<span class="k" style="color:var(--sub);padding:6px">No cameras yet</span>';
+  if (seg.dataset.h !== sh) { seg.innerHTML = sh; seg.dataset.h = sh; }
+  if (!cams.length) { g.innerHTML = '<div class="row"><span class="k" style="color:var(--sub)">No cameras yet</span></div>'; return; }
+  g.innerHTML = cams.map(c =>
+    '<div class="row tap chev" data-edit="' + c.id + '"><span class="icon" style="background:' + (c.ip === selectedIp ? 'var(--blue)' : 'var(--grey)') + '">' + c.id + '</span>' +
+    '<span class="k">' + esc(camName(c)) + (c.ip === selectedIp ? '<span class="badge">Selected</span>' : '') +
+    '<span class="sub">' + esc(c.ip) + ' · Port ' + c.port + ' · ' + esc(c.user) + (c.haspass ? '' : ' · no password') + '</span></span></div>').join('');
+}
+$('camseg').addEventListener('click', async e => {
+  const b = e.target.closest('[data-cam]'); if (!b) return;
+  try { const r = await api('cam&n=' + b.dataset.cam); r.ok ? toast('Selecting ' + b.textContent + '…') : toast(r.error || 'Something went wrong'); }
+  catch (e) { toast('Could not reach the controller'); }
+  setTimeout(refresh, 1500);
+});
+async function camsLoad() {
+  try { cams = await api('cams'); camsRender(); patrolsRender(); scenesRender(); }
+  catch (e) { $('camlist').innerHTML = '<div class="row"><span class="k" style="color:var(--sub)">Could not load the camera list</span></div>'; }
+}
+function openCam(c, pre) {
+  editing = c ? c.id : 0;
+  $('c-title').textContent = c ? camName(c) : 'Add Camera';
+  $('f-id').value = c ? c.id : ''; $('f-id').disabled = !!c;
+  $('f-ip').value = c ? c.ip : (pre ? pre.ip : ''); $('f-port').value = c ? c.port : (pre ? pre.port : '81'); $('f-user').value = c ? c.user : 'admin';
+  $('f-pass').value = ''; $('f-pass').placeholder = c && c.haspass ? 'Unchanged' : 'Optional';
+  $('f-note').textContent = c && c.haspass ? 'Leave the password empty to keep the current one.' : '';
+  $('f-delwrap').style.display = c ? '' : 'none';
+  $('camsheet').classList.add('show');
+  if (!c && !pre) setTimeout(() => $('f-ip').focus(), 250);
+}
+function closeCam() { $('camsheet').classList.remove('show'); }
+$('camlist').addEventListener('click', e => { const r = e.target.closest('[data-edit]'); if (r) openCam(cams.find(x => x.id == r.dataset.edit)); });
+$('addcam').onclick = () => openCam(null);
+$('c-cancel').onclick = closeCam;
+$('camsheet').addEventListener('click', e => { if (e.target === $('camsheet')) closeCam(); });
+$('c-save').onclick = async () => {
+  const f = { action:'save', id: editing || $('f-id').value.trim(), ip:$('f-ip').value.trim(), port:$('f-port').value.trim(), user:$('f-user').value.trim(), pass:$('f-pass').value };
+  if (editing && f.pass === '') f.keep = '1';
+  $('c-save').classList.add('off');
+  try {
+    const r = await post('camedit', f);
+    if (r.ok) { closeCam(); r.live === false ? alertBox('Saved', 'The controller uses the change after a restart.', [{t:'Later'}, {t:'Restart Now', strong:true, fn: doRestart}]) : toast('Camera ' + r.id + ' saved'); }
+    else alertBox('Cannot Save', esc(r.error));
+  } catch (e) { alertBox('Cannot Save', 'Could not reach the controller.'); }
+  $('c-save').classList.remove('off'); camsLoad();
+};
+$('f-del').onclick = () => {
+  const c = cams.find(x => x.id == editing); if (!c) return;
+  alertBox('Delete Camera ' + c.id + '?', esc(c.ip) + ' will be removed from the controller.', [
+    {t:'Cancel'},
+    {t:'Delete', danger:true, strong:true, fn: async () => {
+      try { const r = await post('camedit', {action:'del', id:c.id}); if (r.ok) { closeCam(); toast(camName(c) + ' deleted' + (r.live === false ? ' – restart to apply' : '')); } else alertBox('Cannot Delete', esc(r.error)); }
+      catch (e) { alertBox('Cannot Delete', 'Could not reach the controller.'); }
+      camsLoad();
+    }}]);
+};
+
+/* ---------- search ---------- */
+let found = [], searching = false;
+async function runSearch() {
+  if (searching) return;
+  searching = true; $('s-again').classList.add('off');
+  $('s-head').textContent = 'Searching';
+  $('s-list').innerHTML = '<div class="row"><span class="spin"></span><span class="k">Looking for cameras…<span class="sub">This takes about 10 seconds</span></span></div>';
+  try {
+    const r = await api('search');
+    if (!r.ok) throw new Error(r.error);
+    found = r.found;
+    $('s-head').textContent = found.length ? (found.length === 1 ? '1 Device Found' : found.length + ' Devices Found') : 'Nothing Found';
+    $('s-list').innerHTML = found.length ? found.map((d, i) =>
+      '<div class="row tap ' + (d.valid && !d.known ? 'chev' : 'dim') + '" data-found="' + i + '"><span class="icon" style="background:' + (d.known ? 'var(--green)' : 'var(--blue)') + '">' + (d.known ? d.known : '+') + '</span>' +
+      '<span class="k">' + esc(d.name || d.ip) + '<span class="sub">' + (d.name ? esc(d.ip) + ' · ' : '') + 'Port ' + d.port +
+      (d.known ? ' · already Camera ' + d.known : !d.valid ? ' · not an IP address' : '') + '</span></span></div>').join('')
+      : '<div class="row"><span class="k" style="color:var(--sub)">No cameras answered. Check they are powered and on the same network as the controller.</span></div>';
+  } catch (e) {
+    $('s-head').textContent = 'Search Failed';
+    $('s-list').innerHTML = '<div class="row"><span class="k" style="color:var(--sub)">' + esc(e.message || 'Could not reach the controller') + '</span></div>';
+  }
+  searching = false; $('s-again').classList.remove('off');
+}
+$('searchcam').onclick = () => { $('searchsheet').classList.add('show'); runSearch(); };
+$('s-close').onclick = () => $('searchsheet').classList.remove('show');
+$('s-again').onclick = runSearch;
+$('searchsheet').addEventListener('click', e => { if (e.target === $('searchsheet')) $('searchsheet').classList.remove('show'); });
+$('s-list').addEventListener('click', e => {
+  const r = e.target.closest('[data-found]'); if (!r) return;
+  const d = found[+r.dataset.found]; if (!d || !d.valid || d.known) return;
+  $('searchsheet').classList.remove('show');
+  openCam(null, {ip:d.ip, port:d.port});
+});
+
+/* ---------- settings ---------- */
+let S = null, netType = 0, netDirty = false, sysBusy = false;
+const NF = ['n-ip', 'n-mask', 'n-gw', 'n-dns'];
+function netShow() {
+  document.querySelectorAll('#netseg button').forEach(b => b.classList.toggle('sel', +b.dataset.t === netType));
+  NF.forEach(id => $(id).disabled = netType === 0);
+  $('netfoot').textContent = netType === 0
+    ? 'The router gives the controller its address. Changes apply straight away; the page may need the new address afterwards.'
+    : 'The controller keeps this address. Make sure no other device on the network uses it.';
+  $('netapply').setAttribute('aria-disabled', netDirty ? 'false' : 'true');
+}
+function fillSettings(s) {
+  S = s;
+  $('s-lang').value = String(s.language); $('s-sound').checked = s.sound === 0; $('s-ver').textContent = s.version || '?';
+  if (!netDirty) {
+    netType = s.net.type; $('n-ip').value = s.net.ip; $('n-mask').value = s.net.mask; $('n-gw').value = s.net.gateway; $('n-dns').value = s.net.dns;
+  }
+  $('n-mac').textContent = s.net.mac.toUpperCase();
+  $('sum-net').textContent = (s.net.type === 0 ? 'DHCP' : 'Static') + ' · ' + s.net.ip;
+  netShow();
+}
+async function settingsLoad() {
+  try { const s = await api('settings'); if (s.ok) fillSettings(s); else toast(s.error || 'Could not read settings'); }
+  catch (e) { /* offline: status shows it */ }
+}
+document.querySelectorAll('#netseg button').forEach(b => b.onclick = () => { netType = +b.dataset.t; netDirty = netType !== S.net.type || NF.some(changed); netShow(); });
+function changed(id) { const k = {'n-ip':'ip','n-mask':'mask','n-gw':'gateway','n-dns':'dns'}[id]; return S && $(id).value.trim() !== S.net[k]; }
+NF.forEach(id => $(id).addEventListener('input', () => { netDirty = (S && netType !== S.net.type) || NF.some(changed); netShow(); }));
+
+$('netapply').onclick = () => {
+  const f = {what:'network', type:netType, ip:$('n-ip').value.trim(), mask:$('n-mask').value.trim(), gateway:$('n-gw').value.trim(), dns:$('n-dns').value.trim()};
+  const msg = netType === 0
+    ? 'The controller will ask your router for an address. If it changes, find the new one on the touchscreen under Network.'
+    : f.ip === S.net.ip ? 'The controller will keep <b>' + esc(f.ip) + '</b> as a fixed address.'
+    : 'The controller will move to <b>' + esc(f.ip) + '</b>. This page will then be at that address.';
+  alertBox('Apply Network Settings?', msg, [{t:'Cancel'}, {t:'Apply', strong:true, fn: async () => {
+    try {
+      const r = await post('setedit', f);
+      if (!r.ok) { alertBox('Cannot Apply', esc(r.error)); return; }
+    } catch (e) { /* the address may already have changed */ }
+    netDirty = false;
+    const here = location.hostname;
+    if (netType === 1 && f.ip !== here) {
+      const url = 'http://' + f.ip + '/';
+      alertBox('Network Settings Applied', 'The controller is now at<br><a href="' + url + '">' + esc(url) + '</a>', [{t:'Open', strong:true, fn: () => location.href = url}]);
+    } else { toast('Network settings applied'); setTimeout(settingsLoad, 4000); }
+  }}]);
+};
+
+async function saveSystem() {
+  if (!S || sysBusy) return;
+  sysBusy = true;
+  const f = {what:'system', language:$('s-lang').value, sound:$('s-sound').checked ? 0 : 1};
+  try {
+    const r = await post('setedit', f);
+    if (!r.ok) { alertBox('Cannot Save', esc(r.error)); fillSettings(S); }
+    else {
+      S.language = +f.language; S.sound = +f.sound;
+      alertBox('Saved', 'The touchscreen uses the new setting after a restart.', [{t:'Later'}, {t:'Restart Now', strong:true, fn: doRestart}]);
+    }
+  } catch (e) { alertBox('Cannot Save', 'Could not reach the controller.'); fillSettings(S); }
+  sysBusy = false;
+}
+$('s-lang').onchange = saveSystem; $('s-sound').onchange = saveSystem;
+
+/* patrol time per step (seconds) */
+(function () {
+  const sel = $('p-step');
+  for (const v of [2,3,4,5,6,8,10,12,15,20,30,45,60]) { const o = document.createElement('option'); o.value = v; o.textContent = v + ' s'; sel.appendChild(o); }
+  api('steptime').then(r => { if (r && r.s) sel.value = String(r.s); }).catch(() => {});
+  sel.onchange = async () => {
+    try {
+      const r = await api('steptime&s=' + encodeURIComponent(sel.value));
+      if (!r.ok) alertBox('Cannot Save', esc(r.error || 'Unknown error'));
+      else toast('Time per step: ' + r.s + ' s');
+    } catch (e) { alertBox('Cannot Save', 'Could not reach the controller.'); }
+  };
+})();
+
+/* ---------- patrols (per camera) ---------- */
+let pIp = '', pData = {}, pN = 0, pSteps = [], pLast = '';
+function pCamName(c) { return esc(camName(c)); }
+function patrolsRender() {
+  const seg = $('pcamseg');
+  if (!cams.length) { seg.innerHTML = ''; $('plist').innerHTML = '<div class="row"><span class="k" style="color:var(--sub)">Add a camera first</span></div>'; return; }
+  if (!cams.some(c => c.ip === pIp)) { const c = cams.find(x => x.ip === selectedIp) || cams[0]; pIp = c.ip; patrolsLoad(); }
+  const sh = cams.map(c => '<button data-pip="' + esc(c.ip) + '" class="' + (c.ip === pIp ? 'sel' : '') + '">' + pCamName(c) + '</button>').join('');
+  if (seg.dataset.h !== sh) { seg.innerHTML = sh; seg.dataset.h = sh; }   /* redraw only on change, so a tap is never lost */
+  movesNote();
+  let h = '';
+  for (let n = 1; n <= 10; n++) {
+    const st = pData[n];
+    h += '<div class="row tap' + (st ? '' : ' chev') + '" data-pn="' + n + '"><span class="pnum' + (st ? ' set' : '') + '">' + n + '</span><span class="k">Patrol ' + n +
+         '<span class="sub">' + (st ? st.map(x => x[0] + (x[1] || x[2] ? ' (' + [x[2] ? SPEEDS[x[2]].toLowerCase() : '', x[1] ? x[1] + ' s' : ''].filter(Boolean).join(', ') + ')' : '')).join(' → ') : 'Not set') + '</span></span>' +
+         (st ? '<button class="playb" data-play="patrol" data-n="' + n + '" aria-label="Play">▶</button>' : '') + '</div>';
+  }
+  if (h !== pLast) { $('plist').innerHTML = h; pLast = h; }
+}
+async function patrolsLoad() {
+  const ip = pIp; if (!ip) return;
+  patternsLoad(); presetsLoad();
+  try { const r = await api('patrols&ip=' + encodeURIComponent(ip)); if (r.ok && ip === pIp) { pData = r.patrols; patrolsRender(); } }
+  catch (e) { pLast = ''; $('plist').innerHTML = '<div class="row"><span class="k" style="color:var(--sub)">Could not load the patrols</span></div>'; }
+}
+$('pcamseg').addEventListener('click', e => { const b = e.target.closest('[data-pip]'); if (!b) return; pIp = b.dataset.pip; pData = {}; tData = null; ppData = null; $('pp-list').textContent = '…'; $('pp-n').textContent = ''; patrolsRender(); patternsRender(); patrolsLoad(); });
+const HOLDS = [3,5,8,10,12,15,20,25,30,45,60,90,120,180,300];
+const SPEEDS = ['Normal', 'Very slow', 'Slow', 'Medium', 'Quick', 'Fast'];   /* move speed 0..5 */
+function fmtHold(h) { return h >= 60 ? (h / 60) + ' min' : h + ' s'; }
+function stdTime() { return +($('p-step').value || 6); }
+function peShow() {
+  const c = cams.find(x => x.ip === pIp);
+  $('pe-title').textContent = 'Patrol ' + pN;
+  const tot = pSteps.reduce((a, x) => a + (x.t || stdTime()), 0);
+  $('pe-sub').textContent = (c ? pCamName(c) + ' · ' : '') + (pSteps.length ? pSteps.length + (pSteps.length === 1 ? ' stop' : ' stops') + ' · about ' + (tot >= 60 ? Math.floor(tot / 60) + ' min ' + (tot % 60 ? tot % 60 + ' s' : '') : tot + ' s') + ' plus travel' : 'Stops in order');
+  $('pe-stops').innerHTML = pSteps.length
+    ? pSteps.map((x, i) => '<div class="row stop"><span class="pnum set">' + (i + 1) + '</span><span class="k">Preset ' + x.p +
+        '<span class="opts"><label>Move <select data-s="' + i + '">' + SPEEDS.map((n, v) => '<option value="' + v + '"' + (x.s === v ? ' selected' : '') + '>' + n + '</option>').join('') + '</select></label>' +
+        '<label>Stay <select data-t="' + i + '"><option value="0">Standard (' + stdTime() + ' s)</option>' +
+        HOLDS.map(h => '<option value="' + h + '"' + (x.t === h ? ' selected' : '') + '>' + fmtHold(h) + '</option>').join('') + '</select></label></span></span>' +
+        '<button class="x" data-i="' + i + '" aria-label="Remove">✕</button></div>').join('')
+    : '<div class="row"><span class="k" style="color:var(--sub)">No stops yet – tap the presets below</span></div>';
+  if (!$('pe-keys').dataset.built) {
+    let k = '';
+    for (let p = 1; p <= 16; p++) k += '<button data-p="' + p + '">' + p + '</button>';
+    k += '<button class="wide" data-p="other">Other number…</button><button class="wide" data-p="undo">Remove Last</button>';
+    $('pe-keys').innerHTML = k; $('pe-keys').dataset.built = '1';
+  }
+  $('pe-delwrap').style.display = pData[pN] ? '' : 'none';
+}
+function openPatrol(n) { pN = n; pSteps = (pData[n] || []).map(x => ({p:x[0], t:x[1], s:x[2] || 0})); peShow(); $('patsheet').classList.add('show'); }
+function closePatrol() { $('patsheet').classList.remove('show'); }
+$('plist').addEventListener('click', e => {
+  const p = e.target.closest('[data-play]'); if (p) { askPlay(p.dataset.play, +p.dataset.n); return; }
+  const r = e.target.closest('[data-pn]'); if (r) openPatrol(+r.dataset.pn);
+});
+$('pe-cancel').onclick = closePatrol;
+$('patsheet').addEventListener('click', e => { if (e.target === $('patsheet')) closePatrol(); });
+$('pe-stops').addEventListener('click', e => { const c = e.target.closest('button[data-i]'); if (c) { pSteps.splice(+c.dataset.i, 1); peShow(); } });
+$('pe-stops').addEventListener('change', e => {
+  const s = e.target.closest('select'); if (!s) return;
+  if (s.dataset.t !== undefined) pSteps[+s.dataset.t].t = +s.value; else if (s.dataset.s !== undefined) pSteps[+s.dataset.s].s = +s.value;
+  peShow();
+});
+$('pe-keys').addEventListener('click', e => {
+  const b = e.target.closest('[data-p]'); if (!b) return;
+  const p = b.dataset.p;
+  if (p === 'undo') { pSteps.pop(); peShow(); return; }
+  if (pSteps.length >= 16) { toast('A patrol can have up to 16 stops'); return; }
+  if (p === 'other') {
+    const v = prompt('Preset number (1–255)', '');
+    if (v === null) return;
+    const x = parseInt(v, 10);
+    if (!(x >= 1 && x <= 255)) { toast('Use a preset number from 1 to 255'); return; }
+    pSteps.push({p:x, t:0, s:0});
+  } else pSteps.push({p:+p, t:0, s:0});
+  peShow();
+});
+async function patrolSave(steps) {
+  try {
+    const r = await post('patrolsave', {ip:pIp, n:pN, steps:steps.map(x => x.p + (x.s ? '.' + (x.t || 0) + '.' + x.s : x.t ? '.' + x.t : '')).join('-')});
+    if (!r.ok) { alertBox('Cannot Save', esc(r.error)); return; }
+    closePatrol();
+    toast(steps.length ? 'Patrol ' + pN + ' saved: ' + steps.map(x => x.p).join(' → ') : 'Patrol ' + pN + ' deleted');
+  } catch (e) { alertBox('Cannot Save', 'Could not reach the controller.'); return; }
+  patrolsLoad();
+}
+$('pe-save').onclick = () => patrolSave(pSteps);
+$('pe-del').onclick = () => alertBox('Delete Patrol ' + pN + '?', 'Patrol ' + pN + ' will be removed from this camera.',
+  [{t:'Cancel'}, {t:'Delete', danger:true, strong:true, fn: () => patrolSave([])}]);
+
+async function doRestart() {
+  try {
+    const r = await post('setedit', {what:'restart'});
+    if (!r.ok) { alertBox('Cannot Restart', esc(r.error)); return; }
+  } catch (e) {}
+  toast('Restarting – back in about a minute');
+  $('dot').style.background = 'var(--orange)'; $('conn').textContent = 'Restarting…';
+}
+$('restart').onclick = () => alertBox('Restart Controller?', 'The touchscreen and joystick stop for about a minute while it restarts.',
+  [{t:'Cancel'}, {t:'Restart', danger:true, strong:true, fn: doRestart}]);
+
+/* ---------- restore point ---------- */
+let RP = null;
+async function rpLoad() {
+  try {
+    RP = await api('restoreinfo');
+    if (RP.exists) {
+      $('rp-sum').textContent = RP.cams + (RP.cams == 1 ? ' camera' : ' cameras') + (RP.pat ? ' · ' + RP.pat + ' patrol files' : '');
+      $('rp-sub').textContent = 'Last saved at boot ' + RP.boot + ' · survives a factory reset';
+    } else { $('rp-sum').textContent = ''; $('rp-sub').textContent = 'Nothing saved yet · survives a factory reset'; }
+    $('rp-restore').setAttribute('aria-disabled', RP.exists ? 'false' : 'true');
+    $('rp-foot').textContent = RP.exists ? '' : 'No copy saved on the controller yet: tap Save on Controller.';
+  } catch (e) {}
+}
+async function rpSave() {
+  try {
+    const r = await post('snapshot', {go:1});
+    if (r.ok) { toast('Saved on the controller'); rpLoad(); } else alertBox('Cannot Save', esc(r.error));
+  } catch (e) { alertBox('Cannot Save', 'Could not reach the controller.'); }
+}
+$('rp-save').onclick = () => RP && RP.exists
+  ? alertBox('Replace Controller Copy?', 'The copy saved on the controller is replaced with everything as it is now.', [{t:'Cancel'}, {t:'Replace', strong:true, fn: rpSave}])
+  : rpSave();
+$('rp-restore').onclick = () => {
+  if (!RP || !RP.exists) return;
+  alertBox('Restore from Controller Copy?', 'Puts back ' + RP.cams + (RP.cams == 1 ? ' camera' : ' cameras') + ', ' + (RP.net === 'static' ? 'static address ' + esc(RP.ip) : 'DHCP') +
+    ', MAC address, language, key sounds, patrols, patterns and preset positions. The controller then restarts.', [{t:'Cancel'}, {t:'Restore', strong:true, fn: async () => {
+      try {
+        const r = await post('restore', {go:1});
+        if (!r.ok) { alertBox('Cannot Restore', esc(r.error)); return; }
+        toast('Restored – restarting, back in about a minute');
+        $('dot').style.background = 'var(--orange)'; $('conn').textContent = 'Restarting…';
+      } catch (e) { alertBox('Cannot Restore', 'Could not reach the controller.'); }
+    }}]);
+};
+
+
+/* ---------- camera control (selected camera) ---------- */
+let ccBusy = false, lastPlay = '';
+let goPics = {}, goIp = '';
+function goRender() {
+  let k = '';
+  for (let p = 1; p <= 16; p++) {
+    const t = goPics[p];
+    k += t ? '<button class="pic" data-go="' + p + '" style="background-image:url(\'' + picUrl(goIp, p, t) + '\')"><span>' + p + '</span></button>'
+           : '<button data-go="' + p + '">' + p + '</button>';
+  }
+  k += '<button class="wide" data-go="other">Other number…</button>';
+  if ($('gokeys').dataset.h !== k) { $('gokeys').innerHTML = k; $('gokeys').dataset.h = k; }
+}
+function picUrl(ip, p, t) { return '/cgi-bin/mgc.cgi?action=pic&ip=' + encodeURIComponent(ip) + '&p=' + p + '&t=' + t; }
+async function goPicsLoad() {
+  const ip = selectedIp; if (!ip) return;
+  try { const r = await api('presets&ip=' + encodeURIComponent(ip)); if (r.ok && ip === selectedIp) { goIp = ip; goPics = r.pics || {}; goRender(); } } catch (e) {}
+}
+goRender();
+$('gokeys').addEventListener('click', async e => {
+  const b = e.target.closest('[data-go]'); if (!b) return;
+  let p = b.dataset.go;
+  if (p === 'other') {
+    const v = prompt('Preset number (1–255)', ''); if (v === null) return;
+    p = parseInt(v, 10); if (!(p >= 1 && p <= 255)) { toast('Use a preset number from 1 to 255'); return; }
+  }
+  try { const r = await api('goto&p=' + p); r.ok ? toast(r.tracking ? 'Tracking is on: manual controls and presets won’t work. Turn tracking off first.' : 'Preset ' + p, r.tracking) : toast(r.error || 'Something went wrong'); }
+  catch (e) { toast('Could not reach the controller'); }
+});
+async function simple(act, msg) { try { const r = await api(act); r.ok ? toast(msg) : toast(r.error || 'Something went wrong'); } catch (e) { toast('Could not reach the controller'); } }
+$('cc-af').onclick = () => simple('focusauto', 'Auto focus on');
+$('cc-ai').onclick = () => simple('irisauto', 'Auto exposure on');
+$('cc-grid').onchange = e => simple('grid&on=' + (e.target.checked ? 1 : 0), 'Framing grid ' + (e.target.checked ? 'on' : 'off'));
+$('cc-zs').onchange = e => simple('zoomspeed&on=' + (e.target.checked ? 1 : 0), 'Slower pan when zoomed ' + (e.target.checked ? 'on' : 'off'));
+$('cc-lens').onchange = e => simple('lensdisp&on=' + (e.target.checked ? 1 : 0), 'Lens display ' + (e.target.checked ? 'on' : 'off'));
+function ccStatus(s) {
+  const c = cams.find(x => x.ip === s.camera);
+  $('cc-cam').textContent = c ? '· ' + camName(c) : '';
+  if (document.activeElement !== $('cc-grid')) $('cc-grid').checked = !!s.grid;
+  if (document.activeElement !== $('cc-lens')) $('cc-lens').checked = s.lensdisp !== false;
+  if (document.activeElement !== $('cc-zs')) $('cc-zs').checked = s.zoomspeed !== false;
+  $('cc-zsub').textContent = s.zoomspeed !== false ? 'Joystick now at ' + s.speedpct + '% speed (eases off as you zoom in)' : 'Joystick always at full speed';
+  /* playing: "P t0 total i cnt" (patrol) or "S" (pattern going to its start) or pattern "t0 total" */
+  const pl = (s.playing || '').trim();
+  $('nowplay').style.display = pl ? '' : 'none';
+  if (pl) {
+    const w = pl.split(' ');
+    let pct = 0, t = 'Playing';
+    if (w[0] === 'P') { t = 'Patrol playing · stop ' + (+w[3] + 1) + ' of ' + w[4]; pct = 100 * (+w[3]) / Math.max(1, +w[4]); }
+    else if (w[0] === 'S') t = 'Pattern · going to start';
+    else t = 'Pattern playing';
+    $('np-t').textContent = t + (s.looping ? ' · looping' : '');
+    $('np-bar').style.width = pct + '%';
+  }
+}
+$('np-stop').onclick = async () => { try { await api('stopplay'); toast('Stopped'); } catch (e) { toast('Could not reach the controller'); } setTimeout(refresh, 800); };
+
+/* play a patrol / pattern of the camera chosen above; switch to that camera first if needed */
+function askPlay(kind, n) {
+  const c = cams.find(x => x.ip === pIp); if (!c) return;
+  const name = (kind === 'patrol' ? 'Patrol ' : 'Pattern ') + n;
+  const sw = c.ip !== selectedIp ? ' ' + esc(camName(c)) + ' will be selected first.' : '';
+  alertBox('Play ' + name + '?', 'On ' + esc(camName(c)) + '.' + sw + ' Any key on the controller, or Stop on this page, ends it.', [
+    {t:'Cancel'}, {t:'Loop', fn: () => play(kind, n, c, 1)}, {t:'Play Once', strong:true, fn: () => play(kind, n, c, 0)}]);
+}
+async function play(kind, n, c, loop) {
+  try {
+    if (c.ip !== selectedIp) { await api('cam&n=' + c.id); toast('Selecting Camera ' + c.id + '…'); await new Promise(r => setTimeout(r, 3000)); }
+    const r = await post('play', {kind, n, loop});
+    r.ok ? toast((kind === 'patrol' ? 'Patrol ' : 'Pattern ') + n + (loop ? ' looping' : ' playing')) : alertBox('Cannot Play', esc(r.error));
+  } catch (e) { toast('Could not reach the controller'); }
+  setTimeout(refresh, 1200);
+}
+
+/* ---------- patterns (per camera) ---------- */
+let tData = null;
+async function patternsLoad() {
+  const ip = pIp;
+  try { const r = await api('patterns&ip=' + encodeURIComponent(ip)); if (r.ok && ip === pIp) { tData = r.patterns; patternsRender(); } }
+  catch (e) { $('tlist').innerHTML = '<div class="row"><span class="k" style="color:var(--sub)">Could not load the patterns</span></div>'; }
+}
+function patternsRender() {
+  if (!tData) { const w = '<div class="row"><span class="spin"></span><span class="k" style="color:var(--sub)">Loading…</span></div>'; if ($('tlist').dataset.h !== w) { $('tlist').innerHTML = w; $('tlist').dataset.h = w; } return; }
+  const h = tData.length ? tData.map(t => '<div class="row tap" data-tn="' + t.n + '"><span class="pnum rec">' + t.n + '</span><span class="k">Pattern ' + t.n +
+      '<span class="sub">' + (t.ms / 1000).toFixed(1) + ' s · ' + t.moves + (t.moves === 1 ? ' move' : ' moves') + (t.start ? ' · starts from its saved spot' : ' · old recording, record again for an exact start') + '</span></span>' +
+      '<button class="playb" data-play="pattern" data-n="' + t.n + '" aria-label="Play">▶</button></div>').join('')
+    : '<div class="row"><span class="k" style="color:var(--sub)">No patterns recorded on this camera yet</span></div>';
+  if ($('tlist').dataset.h !== h) { $('tlist').innerHTML = h; $('tlist').dataset.h = h; }
+}
+$('tlist').addEventListener('click', e => {
+  const p = e.target.closest('[data-play]'); if (p) { askPlay('pattern', +p.dataset.n); return; }
+  const r = e.target.closest('[data-tn]'); if (!r) return;
+  const n = +r.dataset.tn, c = cams.find(x => x.ip === pIp);
+  alertBox('Pattern ' + n, 'Recorded on Camera ' + (c ? c.id : '?') + '.', [
+    {t:'Delete', danger:true, fn: () => alertBox('Delete Pattern ' + n + '?', 'The recording is removed from this camera. This cannot be undone (unless it is in a backup).', [
+      {t:'Cancel'}, {t:'Delete', danger:true, strong:true, fn: async () => {
+        try { const r = await post('patterndel', {ip:pIp, n}); r.ok ? toast('Pattern ' + n + ' deleted') : alertBox('Cannot Delete', esc(r.error)); } catch (e) { toast('Could not reach the controller'); }
+        patternsLoad(); }}])},
+    {t:'Play…', fn: () => askPlay('pattern', n)}, {t:'Close', strong:true}]);
+});
+
+/* ---------- preset positions (per camera) ---------- */
+let ppData = null, learnPoll = 0;
+async function presetsLoad() {
+  const ip = pIp;
+  try {
+    const r = await api('presets&ip=' + encodeURIComponent(ip));
+    if (r.ok && ip === pIp) {
+      ppData = r.presets.sort((a, b) => a - b);
+      const pics = r.pics || {}, ks = Object.keys(pics).map(Number).sort((a, b) => a - b);
+      const g = ks.map(p => '<button data-ppgo="' + p + '"><img loading="lazy" alt="" src="' + picUrl(ip, p, pics[p]) + '"><span>Preset ' + p + '</span></button>').join('');
+      $('pp-gridwrap').style.display = ks.length ? '' : 'none';
+      if ($('pp-grid').dataset.h !== g) { $('pp-grid').innerHTML = g; $('pp-grid').dataset.h = g; }
+      $('pp-n').textContent = ppData.length;
+      $('pp-list').textContent = ppData.length ? 'Presets ' + ppData.join(', ') : 'None yet';
+      $('pp-write').setAttribute('aria-disabled', ppData.length ? 'false' : 'true');
+    }
+  } catch (e) {}
+}
+async function learnWatch() {
+  clearTimeout(learnPoll);
+  try {
+    const r = await api('learnstate'), w = (r.state || '').split(' ');
+    const busy = w[0] === 'learning' || w[0] === 'restoring';
+    $('pp-prog').style.display = busy ? '' : 'none';
+    $('pp-learn').setAttribute('aria-disabled', busy ? 'true' : 'false');
+    if (w[0] === 'learning') $('pp-progt').textContent = 'Learning preset ' + w[1] + ' of ' + w[2] + ' · ' + w[3] + ' noted';
+    if (w[0] === 'restoring') $('pp-progt').textContent = 'Writing positions into the camera…';
+    if (busy) { learnPoll = setTimeout(learnWatch, 1500); return; }
+    if (w[0] === 'done' || w[0] === 'restored') presetsLoad();
+  } catch (e) { learnPoll = setTimeout(learnWatch, 3000); }
+}
+async function onCamera(c) {   /* learning works on the selected camera */
+  if (c.ip === selectedIp) return;
+  await api('cam&n=' + c.id); toast('Selecting Camera ' + c.id + '…');
+  await new Promise(r => setTimeout(r, 3000));
+}
+$('pp-learn').onclick = () => {
+  const c = cams.find(x => x.ip === pIp); if (!c) return;
+  const v = prompt('Learn presets 1 to … (up to 255). Camera ' + c.id + ' will move to each preset in turn.', '16');
+  if (v === null) return;
+  const to = parseInt(v, 10); if (!(to >= 1 && to <= 255)) { toast('Use a number from 1 to 255'); return; }
+  alertBox('Learn Presets 1–' + to + '?', esc(camName(c)) + ' moves to each saved preset, about 2–4 seconds each' + (c.ip !== selectedIp ? ', after it is selected' : '') +
+    '. Presets that are not saved on the camera are skipped. Nothing on the camera is changed.', [
+    {t:'Cancel'}, {t:'Start', strong:true, fn: async () => {
+      try { await onCamera(c); const r = await post('learnpresets', {from:1, to}); if (!r.ok) { alertBox('Cannot Start', esc(r.error)); return; } toast('Learning presets…'); }
+      catch (e) { toast('Could not reach the controller'); }
+      setTimeout(learnWatch, 800);
+    }}]);
+};
+$('pp-grid').addEventListener('click', async e => {
+  const b = e.target.closest('[data-ppgo]'); if (!b) return;
+  const c = cams.find(x => x.ip === pIp); if (!c) return;
+  try { await onCamera(c); const r = await api('goto&p=' + b.dataset.ppgo); r.ok ? toast(camName(c) + ': preset ' + b.dataset.ppgo) : toast(r.error || 'Something went wrong'); }
+  catch (e) { toast('Could not reach the controller'); }
+});
+$('pp-stop').onclick = async () => { try { await api('learnstop'); toast('Stopped'); } catch (e) {} setTimeout(learnWatch, 800); };
+$('pp-write').onclick = () => {
+  const c = cams.find(x => x.ip === pIp); if (!c || !ppData || !ppData.length) return;
+  alertBox('Write ' + ppData.length + ' Positions to Camera ' + c.id + '?', 'Presets ' + esc(ppData.join(', ')) + ' on the camera are <b>replaced</b> by the positions the controller noted. ' +
+    'The camera moves to each one. Use this after the camera was reset or replaced. This cannot be undone.', [
+    {t:'Cancel'}, {t:'Write', danger:true, strong:true, fn: async () => {
+      try { await onCamera(c); const r = await post('presetrestore', {go:1}); if (!r.ok) { alertBox('Cannot Start', esc(r.error)); return; } toast('Writing presets…'); }
+      catch (e) { toast('Could not reach the controller'); }
+      setTimeout(learnWatch, 800);
+    }}]);
+};
+
+/* ---------- location profiles ---------- */
+let PF = null, pfTimer = 0;
+const pfCam = c => c.name || 'Camera ' + c.id;
+const pfPre = c => c.p.length ? (c.p.length === 1 ? 'preset ' : 'presets ') + c.p.join(', ') : 'no positions learnt';
+const pfSum = x => x.cams.filter(c => c.p.length || !x.cams.some(k => k !== c && k.name === c.name && (k.p.length || k.ip < c.ip))).map(c => esc(pfCam(c)) + ': ' + pfPre(c)).join(' · ');
+async function pfLoad() {
+  try {
+    PF = await api('profiles');
+    const l = PF.list.filter(x => x.n), act = l.find(x => x.n === PF.active);
+    $('pf-list').innerHTML = l.length ? l.map(x => '<div class="row tap chev" data-pf="' + x.n + '"><span class="k">' + esc(x.name) + '<span class="sub">' + pfSum(x) + '</span></span>' +
+      (x.n === PF.active ? '<span class="v">In use</span>' : '') + '</div>').join('') : '<div class="row"><span class="k" style="color:var(--sub)">No profiles yet</span></div>';
+    $('pf-foot').textContent = act ? 'Tap a profile to switch, update, rename or delete it. Switching first saves the changes you made to ' + act.name + '.' : l.length ? 'Tap a profile to switch, update, rename or delete it.' : '';
+    $('pf-now').innerHTML = PF.now.cams.map(c => '<div class="row"><span class="k">' + esc(pfCam(c)) + '</span><span class="v">' + pfPre(c) + '</span></div>').join('') +
+      '<div class="row"><span class="k">Patrols and patterns</span><span class="v">' + PF.now.moves + '</span></div><div class="row"><span class="k">Scenes</span><span class="v">' + PF.now.scenes + '</span></div>';
+    $('pf-backwrap').hidden = !PF.list.some(x => !x.n);
+    $('sum-prof').textContent = act ? act.name : l.length ? l.length + ' saved' : 'None saved yet';
+  } catch (e) {}
+}
+async function pfPost(q, f, ok) {
+  try { const r = await post(q, f); if (!r.ok) { alertBox('Cannot Do That', esc(r.error)); return false; } if (ok) toast(ok); pfLoad(); return true; }
+  catch (e) { alertBox('Cannot Do That', 'Could not reach the controller.'); return false; }
+}
+function pfAsk(old) {
+  const v = prompt('Name of the profile, for example Church (letters, numbers, spaces)', old || '');
+  return v === null ? '' : v.trim();
+}
+async function pfResume() { try { if (((await api('profstate')).state || '').startsWith('writing')) pfWatch(); } catch (e) {} }   /* page opened during a switch */
+async function pfWatch() {
+  clearTimeout(pfTimer);
+  try {
+    const w = ((await api('profstate')).state || '').split(' ');
+    if (w[0] === 'writing') {
+      const c = w[1] && PF && PF.now.cams.find(c => c.ip === w[1]);
+      $('pf-foot').textContent = 'Setting up the cameras… ' + (c ? pfCam(c) + ', preset ' + w[2] : '');
+      pfTimer = setTimeout(pfWatch, 1200); return;
+    }
+    if (w[0] === 'done') alertBox(+w[2] ? 'Some Presets Were Not Written' : 'Cameras Are Ready', w[1] + ' presets written' + (+w[2] ? ', ' + w[2] + ' not written because the camera did not reach the position or did not answer. Those presets were left as they were.' : '.') + ' Tracking is off on the cameras that were set up.');
+    pfLoad();
+  } catch (e) { pfTimer = setTimeout(pfWatch, 3000); }
+}
+async function pfSwitch(x, write) { if (await pfPost('profload', {n:x.n, write: write ? 1 : 0}, write ? 'Setting up the cameras…' : x.n ? 'Switched to ' + x.name : 'Back to before the last switch') && write) pfWatch(); }
+function pfConfirm(x) {
+  const has = x.cams.filter(c => c.p.length), risk = [];
+  has.forEach(c => { const now = PF.now.cams.find(k => (c.name && k.name === c.name) || k.ip === c.ip), lost = c.p.filter(p => !now || !now.p.includes(p)); if (lost.length) risk.push(esc(pfCam(c)) + ' ' + lost.join(', ')); });
+  const b = [{t:'Cancel'}, {t:'Controller Only', fn: () => pfSwitch(x, false)}];
+  let m = 'Loads its patrols, patterns, scenes and positions.';
+  if (has.length) {
+    m += ' <b>Set Up Cameras</b> also moves the cameras and replaces these presets in them: ' + has.map(c => esc(pfCam(c)) + ' ' + c.p.join(', ')).join('; ') + '. Tracking is switched off.';
+    if (risk.length) m += '<br><br><b>Careful:</b> the controller has no copy of the present position of ' + risk.join('; ') + '. If you use these presets here, they would be lost. Learn them first.';
+    b.push({t:'Set Up Cameras', danger:!!risk.length, strong:true, fn: () => pfSwitch(x, true)});
+  } else m += ' It has no preset positions, so the presets in the cameras stay as they are.';
+  alertBox((x.n ? 'Switch to ' + esc(x.name).replace(/&amp;/g, '&') : 'Go Back') + '?', m, b);
+}
+$('pf-new').onclick = () => { const v = pfAsk(''); if (v) pfPost('profsave', {n:0, name:v}, 'Saved'); };
+$('pf-back').onclick = () => { const x = PF && PF.list.find(x => !x.n); if (x) pfConfirm(x); };
+$('pf-list').addEventListener('click', e => {
+  const t = e.target.closest('[data-pf]'); if (!t || !PF) return;
+  const x = PF.list.find(k => k.n === +t.dataset.pf); if (!x) return;
+  alertBox(x.name, pfSum(x) + '<br>' + x.moves + ' patrols and patterns · ' + x.scenes + ' scenes', [
+    {t:x.n === PF.active ? 'Load Again…' : 'Switch to This…', strong:true, fn: () => pfConfirm(x)},
+    {t:'Update from Current Setup', fn: () => alertBox('Replace ' + x.name + '?', 'What is saved in it is replaced with the setup on the controller now.', [{t:'Cancel'}, {t:'Replace', strong:true, fn: () => pfPost('profsave', {n:x.n, name:x.name}, 'Updated')}])},
+    {t:'Rename…', fn: () => { const v = pfAsk(x.name); if (v) pfPost('profsave', {n:x.n, name:v, rename:1}, 'Renamed'); }},
+    {t:'Delete', danger:true, fn: () => alertBox('Delete ' + x.name + '?', 'This cannot be undone. The setup on the controller now is not changed.', [{t:'Cancel'}, {t:'Delete', danger:true, strong:true, fn: () => pfPost('profdel', {n:x.n}, 'Deleted')}])},
+    {t:'Cancel'}]);
+});
+
+/* ---------- backup file ---------- */
+$('bk-file').onchange = () => {
+  const f = $('bk-file').files[0]; $('bk-file').value = '';
+  if (!f) return;
+  if (f.size > 3000000) { alertBox('Cannot Restore', 'That file is too big to be a controller backup.'); return; }
+  alertBox('Restore from ' + esc(f.name) + '?', 'Replaces the cameras, network, language, key sounds, patrols, patterns and preset positions on this controller with the ones in the file. The controller then restarts.', [
+    {t:'Cancel'}, {t:'Restore', danger:true, strong:true, fn: async () => {
+      try {
+        const r = await fetch('/cgi-bin/mgc.cgi?action=restorebackup', {method:'POST', headers:{'Content-Type':'application/octet-stream'}, body:f, cache:'no-store'}).then(x => x.json());
+        if (!r.ok) { alertBox('Cannot Restore', esc(r.error)); return; }
+        toast('Restored – restarting, back in about a minute');
+        $('dot').style.background = 'var(--orange)'; $('conn').textContent = 'Restarting…';
+      } catch (e) { alertBox('Cannot Restore', 'Could not reach the controller.'); }
+    }}]);
+};
+
+
+/* ---------- app shell: tabs, settings sub-pages, moves sub-tabs ---------- */
+const TITLES = {live:'Live', moves:'Moves', cams:'Cameras', settings:'Settings'};
+const SUBT = {net:'Network', gen:'General', prof:'Location Profiles', bk:'Backup', st:'Status & Logs'};
+let tab = 'live', sub = '';
+function show() {
+  for (const t in TITLES) $('pg-' + t).hidden = t !== tab;
+  document.querySelectorAll('.tabbar button').forEach(b => b.classList.toggle('sel', b.dataset.tab === tab));
+  const inSub = tab === 'settings' && sub;
+  document.querySelectorAll('#pg-settings > .group').forEach(g => g.hidden = !!inSub);
+  document.querySelectorAll('.subpage').forEach(p => p.hidden = !inSub || p.id !== 'sub-' + sub);
+  $('pagetitle').textContent = inSub ? SUBT[sub] : TITLES[tab];
+  let bb = $('backbtn');
+  if (inSub && !bb) { bb = document.createElement('button'); bb.id = 'backbtn'; bb.className = 'backbtn'; bb.textContent = '‹ Settings'; bb.onclick = () => history.back(); $('pg-settings').prepend(bb); }
+  if (bb) bb.hidden = !inSub;
+}
+function go(t, s) {
+  const h = '#' + t + (s ? '/' + s : '');
+  if (location.hash !== h) history.pushState(null, '', h);
+  route();
+}
+function route() {
+  const m = (location.hash || '#live').slice(1).split('/');
+  tab = TITLES[m[0]] ? m[0] : 'live'; sub = tab === 'settings' && SUBT[m[1]] ? m[1] : '';
+  show(); window.scrollTo(0, 0);
+  if (tab === 'live' && typeof pvTick === 'function') setTimeout(pvTick, 0);
+  if (tab === 'moves') { patrolsRender(); const b = document.querySelector('#mseg [data-m="' + m[1] + '"]'); if (b) b.click(); }   /* #moves/patterns opens that sub-tab */
+}
+window.addEventListener('popstate', route);
+document.querySelectorAll('.tabbar button').forEach(b => b.onclick = () => go(b.dataset.tab));
+document.querySelectorAll('[data-sub]').forEach(r => r.onclick = () => go('settings', r.dataset.sub));
+let mtab = 'patrols';
+$('mseg').addEventListener('click', e => {
+  const b = e.target.closest('[data-m]'); if (!b) return;
+  mtab = b.dataset.m;
+  $('mseg').querySelectorAll('button').forEach(x => x.classList.toggle('sel', x === b));
+  ['patrols', 'patterns', 'presets'].forEach(m => $('m-' + m).hidden = m !== mtab);
+});
+function movesNote() {
+  const c = cams.find(x => x.ip === pIp);
+  $('mcamnote').textContent = c ? camName(c) + ' · Camera ' + c.id + ' · ' + c.ip + (c.ip === selectedIp ? ' · selected now' : ' · playing selects it first') : '';
+}
+
+/* ---------- quick play (live tab): patrols and patterns of the selected camera ---------- */
+let qLast = '', qIp = '';
+async function quickLoad() {
+  const ip = selectedIp; if (!ip) return;
+  try {
+    const [a, b] = await Promise.all([api('patrols&ip=' + encodeURIComponent(ip)), api('patterns&ip=' + encodeURIComponent(ip))]);
+    if (ip !== selectedIp) return;
+    qIp = ip;
+    let h = '';
+    for (let n = 1; n <= 10; n++) if (a.ok && a.patrols[n]) h += '<div class="row qrow"><span class="pnum set">' + n + '</span><span class="k">Patrol ' + n + '<span class="sub">' + a.patrols[n].map(x => x[0]).join(' → ') + '</span></span><button class="playb" data-qplay="patrol" data-n="' + n + '" aria-label="Play">▶</button></div>';
+    if (b.ok) b.patterns.forEach(t => h += '<div class="row qrow"><span class="pnum rec">' + t.n + '</span><span class="k">Pattern ' + t.n + '<span class="sub">' + (t.ms / 1000).toFixed(1) + ' s</span></span><button class="playb" data-qplay="pattern" data-n="' + t.n + '" aria-label="Play">▶</button></div>');
+    if (!h) h = '<div class="row"><span class="k" style="color:var(--sub)">No patrols or patterns on this camera yet – make them under Moves.</span></div>';
+    if (h !== qLast) { $('quick').innerHTML = h; qLast = h; }
+  } catch (e) {}
+}
+$('quick').addEventListener('click', e => {
+  const b = e.target.closest('[data-qplay]'); if (!b) return;
+  const c = cams.find(x => x.ip === selectedIp); if (!c) return;
+  const n = +b.dataset.n, kind = b.dataset.qplay;
+  alertBox('Play ' + (kind === 'patrol' ? 'Patrol ' : 'Pattern ') + n + '?', 'On ' + esc(camName(c)) + '. Any key on the controller, or Stop, ends it.',
+    [{t:'Cancel'}, {t:'Loop', fn: () => play(kind, n, c, 1)}, {t:'Play Once', strong:true, fn: () => play(kind, n, c, 0)}]);
+});
+
+
+/* ---------- live preview: small snapshots straight from the selected camera (no load on the controller) ---------- */
+let pvOn = localStorage.getItem('pv') !== '0', pvBusy = false, pvLast = 0, pvFail = 0, pvProxy = false, pvProxyAt = 0, pvTimer = 0;
+const PV_GAP_DIRECT = 200, PV_GAP_PROXY = 450;   /* pause after each picture: ~4/s from the camera, ~2/s via the controller */
+function pvShow() { $('pvbtn').textContent = pvOn ? '❚❚' : '▶'; $('pvbtn').setAttribute('aria-label', pvOn ? 'Pause preview' : 'Play preview'); if (!pvOn) $('pvnote').textContent = 'Preview paused'; }
+$('pvbtn').onclick = () => { pvOn = !pvOn; try { localStorage.setItem('pv', pvOn ? '1' : '0'); } catch (e) {} pvShow(); pvTick(); };
+function pvNext(gap) { clearTimeout(pvTimer); pvTimer = setTimeout(pvTick, gap); }
+function pvTick() {
+  if (!pvOn || pvBusy || document.hidden || tab !== 'live' || !selectedIp) return;
+  if (pvProxy && Date.now() - pvProxyAt > 60000) { pvProxy = false; pvFail = 0; }   /* try the camera itself again now and then */
+  pvBusy = true;
+  const ip = selectedIp, img = new Image(), t0 = Date.now(), proxy = pvProxy;
+  const done = () => { clearTimeout(guard); pvBusy = false; };
+  const guard = setTimeout(() => { img.src = ''; done(); pvFailed(proxy); }, 5000);   /* a stuck request never stalls the preview */
+  img.onload = () => {
+    done(); pvFail = 0;
+    if (ip === selectedIp) { $('pv').src = img.src; pvLast = Date.now(); $('pvnote').textContent = 'Live' + (proxy ? ' (via controller)' : ''); }
+    pvNext(proxy ? PV_GAP_PROXY : PV_GAP_DIRECT);
+  };
+  img.onerror = () => { done(); pvFailed(proxy); };
+  img.src = proxy ? '/cgi-bin/mgc.cgi?action=snap&t=' + t0 : 'http://' + ip + '/snapshot.jpg?stream=1&t=' + t0;
+}
+function pvFailed(proxy) {
+  if (!proxy && ++pvFail >= 2) { pvProxy = true; pvProxyAt = Date.now(); pvFail = 0; pvNext(0); return; }   /* browser can't reach the camera: ask the controller */
+  if (proxy && ++pvFail >= 3) $('pvnote').textContent = 'No picture from the camera';
+  pvNext(1000);
+}
+setInterval(() => { if (Date.now() - pvLast > 3000) pvTick(); }, 1000);   /* restarts it after a pause, a hidden page or another tab */
+pvShow();
+
+
+/* ---------- scenes: every camera to its preset at once ---------- */
+let scData = [], scEdit = 0, scEditing = false, scPics = {};
+async function scenesLoad() {
+  try { const r = await api('scenes'); if (r.ok) { scData = r.scenes; scenesRender(); } } catch (e) { return; }
+  scPicsLoad();
+}
+async function scPicsLoad() {   /* picture list of every camera used in a scene */
+  const ips = [...new Set(scData.flatMap(x => x.steps.map(t => t[0])))];
+  for (const ip of ips) { try { const r = await api('presets&ip=' + encodeURIComponent(ip)); if (r.ok) scPics[ip] = r.pics || {}; } catch (e) {} }
+  scenesRender();
+}
+function scThumb(t) {
+  const c = cams.find(k => k.ip === t[0]), tag = esc((c ? camName(c) : t[0]).split(' ')[0]), m = (scPics[t[0]] || {})[t[1]];
+  return m ? '<i style="background-image:url(\'' + picUrl(t[0], t[1], m) + '\')"><b>' + tag + '</b></i>'
+           : '<i>Preset ' + t[1] + '<b>' + tag + '</b></i>';
+}
+function scenesRender() {
+  let h = scData.map(x => '<button data-sc="' + x.n + '">' + (x.steps.length ? '<span class="th">' + x.steps.slice(0, 3).map(scThumb).join('') + '</span>' : '') + esc(x.name) + '<span>' +
+    x.steps.map(t => { const c = cams.find(k => k.ip === t[0]); return esc(c ? camName(c) : t[0]) + ' ' + t[1]; }).join(' · ') + '</span></button>').join('');
+  if (scData.length < 12) h += '<button class="add" data-scadd="1">＋ New Scene</button>';
+  if (scData.length) h += '<button class="edit" data-scedit="1">' + (scEditing ? 'Done' : 'Edit Scenes') + '</button>';
+  if ($('scenes').dataset.h !== h) { $('scenes').innerHTML = h; $('scenes').dataset.h = h; }
+}
+function scOpen(x) {
+  scEdit = x ? x.n : 0;
+  if (!scEdit) { for (let n = 1; n <= 12; n++) if (!scData.some(k => k.n === n)) { scEdit = n; break; } }
+  $('sc-title').textContent = x ? 'Edit Scene' : 'New Scene';
+  $('sc-name').value = x ? x.name : '';
+  $('sc-cams').innerHTML = cams.map(c => {
+    const cur = x ? (x.steps.find(t => t[0] === c.ip) || [])[1] : 0;
+    let o = '<option value="0">Stay</option>';
+    for (let p = 1; p <= 32; p++) o += '<option value="' + p + '"' + (cur === p ? ' selected' : '') + '>Preset ' + p + '</option>';
+    if (cur > 32) o += '<option value="' + cur + '" selected>Preset ' + cur + '</option>';
+    return '<div class="row"><span class="k">' + esc(camName(c)) + '</span><select class="in" data-scip="' + esc(c.ip) + '">' + o + '</select><span class="chev"></span></div>';
+  }).join('');
+  $('sc-delwrap').style.display = x ? '' : 'none';
+  $('scsheet').classList.add('show');
+}
+$('scenes').addEventListener('click', async e => {
+  const a = e.target.closest('[data-scadd]'); if (a) { scOpen(null); return; }
+  const ed = e.target.closest('[data-scedit]'); if (ed) { scEditing = !scEditing; scenesRender(); toast(scEditing ? 'Tap a scene to edit it' : 'Done'); return; }
+  const b = e.target.closest('[data-sc]'); if (!b) return;
+  const x = scData.find(k => k.n == b.dataset.sc); if (!x) return;
+  if (scEditing) { scOpen(x); return; }
+  try { const r = await api('scenego&n=' + x.n); r.ok ? toast(x.name + ': ' + r.count + (r.count === 1 ? ' camera' : ' cameras') + ' moving' + (r.tracking ? '. Tracking is on for ' + r.tracking + ', which won’t move.' : ''), r.tracking) : toast(r.error || 'Something went wrong'); }
+  catch (e) { toast('Could not reach the controller'); }
+});
+async function scSave(steps, name) {
+  try {
+    const r = await post('scenesave', {n:scEdit, name:(name || '').replace(/[^A-Za-z0-9 ._-]/g, ''), steps});
+    if (!r.ok) { alertBox('Cannot Save', esc(r.error)); return; }
+    $('scsheet').classList.remove('show'); toast(steps ? 'Scene saved' : 'Scene deleted'); scEditing = false; scenesLoad();
+  } catch (e) { alertBox('Cannot Save', 'Could not reach the controller.'); }
+}
+$('sc-cancel').onclick = () => $('scsheet').classList.remove('show');
+$('scsheet').addEventListener('click', e => { if (e.target === $('scsheet')) $('scsheet').classList.remove('show'); });
+$('sc-save').onclick = () => {
+  const name = $('sc-name').value.trim();
+  const steps = [...document.querySelectorAll('#sc-cams select')].filter(x => +x.value > 0).map(x => x.dataset.scip + ':' + x.value).join('-');
+  if (!name) { toast('Give the scene a name'); return; }
+  if (!steps) { toast('Choose a preset for at least one camera'); return; }
+  scSave(steps, name);
+};
+$('sc-del').onclick = () => alertBox('Delete Scene?', esc($('sc-name').value) + ' will be removed.', [{t:'Cancel'}, {t:'Delete', danger:true, strong:true, fn: () => scSave('', '')}]);
+
+/* ---------- start ---------- */
+let wasOnline = true;
+setInterval(async () => { if (document.hidden) return; await refresh(); if (online && !wasOnline) { camsLoad(); settingsLoad(); rpLoad(); } wasOnline = online; }, 2000);
+setInterval(() => { if (!document.hidden) camsLoad(); }, 15000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { refresh(); camsLoad(); quickLoad(); pvTick(); } });
+route(); refresh(); camsLoad(); settingsLoad(); rpLoad(); learnWatch(); scenesLoad(); pfLoad().then(pfResume);
+setInterval(() => { if (!document.hidden) { quickLoad(); goPicsLoad(); } }, 10000);
+setInterval(() => { if (!document.hidden && scData.length) scPicsLoad(); }, 60000);
+setInterval(() => { if (pIp && !document.hidden && tab === 'moves') { patternsLoad(); presetsLoad(); } }, 20000);
+</script>
+</body>
+</html>
