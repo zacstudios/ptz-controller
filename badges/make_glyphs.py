@@ -23,7 +23,7 @@ FONTS = [
     ("F_BIG", FONT_BOLD, 80, "0123456789ONF +-"),
     ("F_MED", FONT_BOLD, 24, ASCII),
     ("F_SML", FONT_MED, 20, ASCII),
-    ("F_WORD", FONT_BOLD, 56, "ABCDEFGHIJKLMNOPQRSTUVWXYZ "),   # badge words (AUTO)
+    ("F_WORD", FONT_BOLD, 56, "ABCDEFGHIJKLMNOPQRSTUVWXYZ 0123456789"),   # badge words (AUTO), centred messages
     ("F_LRG", FONT_MED, 31, ASCII),                               # the centred "tracking is on" message
 ]
 DRAW_AS = {"-": "\u2212"}   # the big "-" is drawn with a real minus sign (a hyphen is too short)

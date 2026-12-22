@@ -31,6 +31,8 @@ extern int execve(const char *, char *const[], char *const[]);
 extern void _exit(int);
 extern int unlink(const char *);
 extern int gettimeofday(void *, void *);
+static void corner_num(const char *label, int v);
+static void corner_end(void);
 #define HOLD_FILE "/tmp/ptzhold"   /* exists while F1/F2 is down; ptzosd watches it */
 
 #define RTLD_NEXT ((void *)-1L)
@@ -759,9 +761,11 @@ static int feed(unsigned char c)
                     if (key == 0x23) cam_entry = 0;
                     else if (key == 0x26) { if (cam_entry > 0) run_num("cam", cam_entry); cam_entry = -1; }
                     else if (cam_entry < 10) cam_entry = cam_entry * 10 + key_digit(key);
+                    if (cam_entry >= 0) corner_num("CAMERA", cam_entry); else corner_end();   /* show what is typed */
                     blocked[key] = 1;
                     return key | 0x100;
                 }
+                if (cam_entry >= 0) corner_end();
                 cam_entry = -1;
                 if (key == 0x27 || key == 0x28) {
                     int hf = open(HOLD_FILE, O_WRONLY | O_CREAT, 0600);   /* held; removed on release */
@@ -898,6 +902,21 @@ static void label_debug(void *self, const void *qs)   /* only while /tmp/ptzlabe
     f = open("/tmp/ptzlabel.log", 01 | 0100 | 02000, 0644);
     if (f >= 0) { write(f, line, n); close(f); }
 }
+/* An empty label still wipes its own strip each time the program restyles it (several times during a camera switch), which
+ * made the name panel over it blink. So the labels also stand outside the window while ptzosd's banner process runs. */
+static void (*place)(void *, const int *);   /* QWidget::move */
+static void status_place(void *self, int mine)
+{
+    static const int out[2] = { -3000, 0 };
+    static void *moved[4];
+    int i, f;
+    if (!mine || !place) return;
+    f = open("/tmp/ptzdot.pid", O_RDONLY);
+    if (f < 0) return;
+    close(f);
+    for (i = 0; i < 4 && moved[i]; i++) if (moved[i] == self) return;
+    if (i < 4) { moved[i] = self; place(self, out); }
+}
 static void status_settext(void *self, const void *qs)
 {
     static int value_next;   /* the label set right after the "IP:" caption is the IP / message value */
@@ -907,6 +926,7 @@ static void status_settext(void *self, const void *qs)
     if (k || value_next) { mark_label(self); mine = 1; }
     value_next = (k == 2);
     for (i = 0; i < 4; i++) if (status_label[i] == self) mine = 1;
+    status_place(self, mine);
     if (mine) {
         int f = open("/tmp/ptzdot.pid", O_RDONLY);
         if (f >= 0) {
@@ -926,6 +946,143 @@ static void label_note(const char *m)   /* /tmp/ptzlabel.state: how the status-l
     while (m[n]) n++;
     write(f, m, n); write(f, "\n", 1); close(f);
 }
+/* ---- the live screen's own corner text (bottom right: "PT SPEED 5", "CAMERA 2", "SET PRESET 12", "ZOOM +" ...) ----
+ * RealtimeDialog shows a caption (QLabel, ui + 0x0c) and a number (QLineEdit, ui + 0x14) there for about a second. The
+ * number field must stay alive (typed digits are inserted into it), so both are moved out of view instead of hidden,
+ * and what they say is written to CORNER for ptzosd, which draws it as a panel. Captions that ptzosd already shows in
+ * another way are dropped. Without ptzosd's banner process, or with another language than English, the program's own
+ * text stays where it was. The two widgets are recognised by the instruction before the call: "ldr r0, [r3, #0x0c]" /
+ * "[r3, #0x14]" inside RealtimeDialog's code. */
+#define CORNER "/tmp/ptzcorner"      /* "<label>\t<number>" */
+typedef void (*wid_fn)(void *);
+typedef void (*move_fn)(void *, const int *);
+typedef void (*text_fn)(void *ret, const void *self);
+static wid_fn real_show, real_hide, real_eclear, real_edel;
+static label_fn real_einsert, real_esettext;
+static move_fn real_move;
+static text_fn label_text, edit_text;
+static void (*array_free)(void *, unsigned int, unsigned int);
+static void *cor_cap, *cor_val;
+static int cor_on;       /* the caption is showing, and it is ours to draw */
+static void corner_put(const char *label, const char *val)
+{
+    char b[64]; int n = 0, f;
+    while (*label && n < 40) b[n++] = *label++;
+    b[n++] = '\t';
+    while (*val && n < 60) b[n++] = *val++;
+    f = open(CORNER, 01 | 0100 | 01000, 0644);
+    if (f >= 0) { write(f, b, n); close(f); }
+}
+static void corner_num(const char *label, int v)   /* v 0: nothing typed yet */
+{
+    char d[12], r[12]; int n = 0, k = 0;
+    while (v > 0 && n < 10) { r[n++] = (char)('0' + v % 10); v /= 10; }
+    while (n) d[k++] = r[--n];
+    d[k] = 0;
+    corner_put(label, d);
+}
+/* widget text as plain ASCII; -1 = contains other letters */
+static int corner_text(text_fn get, void *self, char *out, int max)
+{
+    struct { char *d; } qs = { 0 };
+    const unsigned short *u;
+    int i, n, rc = 0;
+    get(&qs, self);
+    out[0] = 0;
+    if (!qs.d) return 0;
+    n = *(const int *)(qs.d + 4);
+    u = (const unsigned short *)(qs.d + *(const int *)(qs.d + 12));
+    for (i = 0; i < n && i < max - 1; i++) { if (u[i] < 32 || u[i] > 126) { rc = -1; break; } out[i] = (char)u[i]; }
+    out[i] = 0;
+    if (*(int *)qs.d != -1 && __atomic_sub_fetch((int *)qs.d, 1, __ATOMIC_ACQ_REL) == 0) array_free(qs.d, 2, 4);
+    return rc < 0 ? -1 : i;
+}
+static int corner_known(const char *t)   /* shown by ptzosd in another way */
+{
+    static const char *const k[] = { "CAMERA", "CALL PRESET", "CALL PATROL", "CALL PATTERN", "ZOOM +", "ZOOM -", "FOCUS +", "FOCUS -",
+        "IRIS +", "IRIS -", "AUTO IRIS", "AUTO FOCUS", "PREVIOUS", "NEXT", "SET HOME" };
+    unsigned int i; int j;
+    for (i = 0; i < sizeof(k) / sizeof(k[0]); i++) {
+        for (j = 0; k[i][j] && k[i][j] == t[j]; j++) ;
+        if (!k[i][j] && !t[j]) return 1;
+    }
+    return 0;
+}
+static char cor_l[40], cor_v[16];   /* what the caption and number field say now */
+static void corner_end(void)   /* a typed camera number is finished: show what the screen program still waits for, if anything */
+{
+    if (cor_on) corner_put(cor_l, cor_v); else unlink(CORNER);
+}
+static void corner_update(void)
+{
+    char c[40], v[16]; int i;
+    if (!cor_on || !cor_cap) return;
+    if (corner_text(label_text, cor_cap, c, sizeof(c)) <= 0) return;
+    v[0] = 0;
+    if (cor_val) corner_text(edit_text, cor_val, v, sizeof(v));
+    corner_put(c, v);
+    for (i = 0; i < 40; i++) cor_l[i] = c[i];
+    for (i = 0; i < 16; i++) cor_v[i] = v[i];
+}
+static void corner_show(void *self)
+{
+    unsigned long lr = (unsigned long)__builtin_return_address(0), ins = 0;
+    if (lr >= 0x000687e8UL && lr < 0x00074000UL) ins = *(const unsigned long *)(lr - 8);
+    if (ins == 0xe593000cUL || ins == 0xe5930014UL) {
+        static const int out[2] = { -3000, 0 }, cap[2] = { 905, 0 }, val[2] = { 1095, 0 };
+        static int moved;
+        char c[40];
+        int r, own = 0, f;
+        if (ins == 0xe593000cUL) cor_cap = self; else cor_val = self;
+        r = cor_cap ? corner_text(label_text, cor_cap, c, sizeof(c)) : 0;
+        f = open("/tmp/ptzdot.pid", O_RDONLY);
+        if (f >= 0) { close(f); own = r >= 0; }
+        if (own || moved) {
+            if (cor_cap) real_move(cor_cap, own ? out : cap);
+            if (cor_val) real_move(cor_val, own ? out : val);
+            moved = own;
+        }
+        if (ins == 0xe593000cUL) {
+            cor_on = own && r > 0 && !corner_known(c);
+            if (!cor_on) unlink(CORNER);
+        }
+        corner_update();
+    }
+    real_show(self);
+}
+static void corner_hide(void *self)
+{
+    if (self && self == cor_cap && cor_on) { cor_on = 0; unlink(CORNER); }
+    real_hide(self);
+}
+static void corner_insert(void *self, const void *qs) { real_einsert(self, qs); if (self == cor_val) corner_update(); }
+static void corner_esettext(void *self, const void *qs) { real_esettext(self, qs); if (self == cor_val) corner_update(); }
+static void corner_eclear(void *self) { real_eclear(self); if (self == cor_val) corner_update(); }
+static void corner_edel(void *self) { real_edel(self); if (self == cor_val) corner_update(); }
+static int corner_hook(void)   /* 1 = on; all or nothing */
+{
+    static const struct { unsigned long slot; const char *sym; void **real; void *mine; } h[] = {
+        { 0x000bd8a8UL, "_ZN7QWidget4showEv", (void **)&real_show, (void *)corner_show },
+        { 0x000bd578UL, "_ZN7QWidget4hideEv", (void **)&real_hide, (void *)corner_hide },
+        { 0x000bd3ccUL, "_ZN9QLineEdit6insertERK7QString", (void **)&real_einsert, (void *)corner_insert },
+        { 0x000bd514UL, "_ZN9QLineEdit7setTextERK7QString", (void **)&real_esettext, (void *)corner_esettext },
+        { 0x000bd7b8UL, "_ZN9QLineEdit5clearEv", (void **)&real_eclear, (void *)corner_eclear },
+        { 0x000bd4a8UL, "_ZN9QLineEdit3delEv", (void **)&real_edel, (void *)corner_edel },
+    };
+    unsigned int i;
+    real_move = (move_fn)dlsym(RTLD_DEFAULT, "_ZN7QWidget4moveERK6QPoint");
+    label_text = (text_fn)dlsym(RTLD_DEFAULT, "_ZNK6QLabel4textEv");
+    edit_text = (text_fn)dlsym(RTLD_DEFAULT, "_ZNK9QLineEdit4textEv");
+    array_free = (void (*)(void *, unsigned int, unsigned int))dlsym(RTLD_DEFAULT, "_ZN10QArrayData10deallocateEPS_jj");
+    if (!real_move || !label_text || !edit_text || !array_free) return 0;
+    for (i = 0; i < sizeof(h) / sizeof(h[0]); i++) {
+        unsigned long v = *(volatile unsigned long *)h[i].slot;
+        *h[i].real = dlsym(RTLD_DEFAULT, h[i].sym);
+        if (!*h[i].real || (v != QT_PLT0 && v != (unsigned long)*h[i].real)) return 0;
+    }
+    for (i = 0; i < sizeof(h) / sizeof(h[0]); i++) *(volatile unsigned long *)h[i].slot = (unsigned long)h[i].mine;
+    return 1;
+}
 __attribute__((constructor)) static void hook_status_labels(void)
 {
     char exe[64];
@@ -941,6 +1098,8 @@ __attribute__((constructor)) static void hook_status_labels(void)
     empty_qs.d = dlsym(RTLD_DEFAULT, "_ZN10QArrayData11shared_nullE");
     if (*slot == QT_PLT0 || *slot == (unsigned long)real_settext) {
         *slot = (unsigned long)status_settext;
-        label_note("on");
+        unlink(CORNER);
+        place = (void (*)(void *, const int *))dlsym(RTLD_DEFAULT, "_ZN7QWidget4moveERK6QPoint");
+        label_note(corner_hook() ? "on corner" : "on");
     } else label_note("slot-mismatch");
 }

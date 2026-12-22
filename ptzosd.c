@@ -190,7 +190,10 @@ static void stext(int fi, const char *s, int xc, int ybase, u32 color, int track
 #define C_TEAL   0xe8138a8a
 #define C_ORANGE 0xf0f2b21c   /* bright amber (orange read as red on the panel LCD); dark text on it */
 #define C_RIM    0x66ffffff
-#define BR 22   /* corner radius */
+/* The display hides black and nearly black (hifb colour key 0x0; RGB 5,6,7 is hidden, 40,40,48 is not), whatever the alpha.
+ * ob_* store colour x alpha, so a see-through plate needs a bright enough colour here: stored RGB must stay well above 8. */
+#define PLATE 0x99434350   /* see-through backing, 60 %: stored as 40,40,48 (picked by the user from a test chart) */
+#define BR 12   /* corner radius, like the panels */
 static volatile u32 *at(u32 x, u32 y) { return (volatile u32 *)(fb + (by + y) * pitch + (bx + x) * 4); }
 
 
@@ -205,6 +208,7 @@ static const u32 kind_color[7] = { C_PURPLE, C_TEAL, C_ORANGE, C_RED, C_GREEN, C
 static int allmode, alltotal, allok, alldone, handed;
 static int patloop;   /* pattern badge: 1 = held, now looping */
 static int notset;  /* 1: this pattern / patrol does not exist yet, 2: preset recalled but the camera did not move */
+#define CENTRED (trkwarn || (notset == 1 && callkind))   /* large message in the middle of the screen */
 static int nosta;   /* this pattern has no saved start position: it begins wherever the camera is */
 static const char *badge_note;   /* small line under the number, e.g. Finished / Stopped */
 static int progmode, progpx = -1, progstart;   /* pattern playing: bar 0..168 px, 1 = going to the start */
@@ -240,7 +244,8 @@ static int taken;   /* the pixels of the badge before are still up: draw over th
 static void blit(u32 level, int first);
 static void paint(int on, int fail, int first)   /* first: 1 = new on the screen, 2 = only draw it in memory */
 {
-    u32 x, bg, soft = 0xffe6e9ee, white = 0xffffffff, track = 0x55ffffff;   /* soft: solid off-white */
+    int quiet = 0;
+    u32 x, bg, soft = 0xffe6e9ee, note, white = 0xffffffff, track = 0x55ffffff;   /* soft: solid off-white */
     for (x = 0; x < (u32)(W * H); x++) drawn[x] = 0;
     if (presetnum) bg = kind_color[callkind];
     else if (camnum) bg = C_BLUE;
@@ -251,34 +256,42 @@ static void paint(int on, int fail, int first)   /* first: 1 = new on the screen
     if (nosta || notset) bg = C_ORANGE;
     if (profmode) bg = C_BLUE;
     if (nocam) bg = C_RED;
-    if (trkwarn) {   /* large, centred: dark glass (see-through), amber edge and title, readable over any picture */
+    if (CENTRED) {   /* large, centred: dark glass (see-through), amber edge and title, readable over any picture */
         rrect(0, 0, W, H, 28, 0xf0f2b21c);
         rrect(4, 4, W - 8, H - 8, 24, 0xb0101216);
-        stext(F_WORD, "TRACKING IS ON", W / 2, 78, 0xffffbe2e, 1);
-        stext(F_LRG, "Manual controls and presets won't work", W / 2, 134, white, 0);
+        stext(F_WORD, trkwarn ? "TRACKING IS ON" : c_big, W / 2, 78, 0xffffbe2e, 1);
+        stext(F_LRG, trkwarn ? "Manual controls and presets won't work" : "There is nothing to play", W / 2, 134, white, 0);
         rr_blend = 1; rrect(60, 160, W - 120, 2, 1, 0x50ffffff); rr_blend = 0;
-        stext(F_LRG, "Press F2 to turn tracking off", W / 2, 208, white, 0);
+        stext(F_LRG, trkwarn ? "Press F2 to turn tracking off" : c_note, W / 2, 208, white, 0);
         goto painted;
     }
-    rrect(0, 0, W, H, BR, C_RIM);            /* hairline light rim */
-    rrect(2, 2, W - 4, H - 4, BR - 2, bg);   /* body */
-    if (bg == C_ORANGE) { white = 0xff1e1e1e; soft = 0xff3a3226; track = 0x40000000; }   /* amber: dark text */
+    /* a problem fills the whole badge with its colour; everything routine is a see-through panel like the lens
+     * scales, with the colour only on the tag behind the title */
+    if (fail || nocam || nosta || notset || (presetnum && callkind == 5)) rrect(0, 0, W, H, BR, bg);
+    else {
+        rrect(0, 0, W, H, BR, PLATE);
+        rrect(8, 8, W - 16, 36, 8, bg | 0xff000000);
+        soft = bg == C_ORANGE ? 0xff1e1e1e : white;   /* title on the tag */
+        quiet = 1;
+    }
+    if (bg == C_ORANGE && !quiet) { white = 0xff1e1e1e; soft = 0xff3a3226; track = 0x400c0e12; }   /* amber: dark text */
+    note = quiet ? 0xffd6dae0 : soft;
     if (profmode) {   /* MENU: hold for the profile list */
         int bw = W - 72, fw = holdbar < 0 ? 0 : (holdbar * 215) >> 8;
-        stext(F_MED, "PROFILES", W / 2, 34, soft, 3);
-        stext(F_WORD, "HOLD", W / 2, 104, white, 1);
+        stext(F_MED, "PROFILES", W / 2, 35, soft, 1);
+        stext(F_WORD, "HOLD", W / 2, 108, white, 1);
         rr_blend = 1; rrect(36, 130, bw, 6, 3, track); rr_blend = 0;
         if (fw > 6) rrect(36, 130, fw, 6, 3, white);
         goto painted;
     }
     if (homemode) {   /* SET HOME: hold to confirm, so a brush of the key never moves home */
-        stext(F_MED, "SET HOME", W / 2, 34, soft, 3);
-        stext(F_WORD, homemode == 1 ? "HOLD" : homemode == 2 ? "SAVED" : "HOME", W / 2, 104, white, 1);
+        stext(F_MED, "SET HOME", W / 2, 35, soft, 1);
+        stext(F_WORD, homemode == 1 ? "HOLD" : homemode == 2 ? "SAVED" : "HOME", W / 2, 108, white, 1);
         if (homemode == 1) {
             int bw = W - 72, fw = holdbar < 0 ? 0 : (holdbar * 215) >> 8;
             rr_blend = 1; rrect(36, 130, bw, 6, 3, track); rr_blend = 0;
             if (fw > 6) rrect(36, 130, fw, 6, 3, white);
-        } else stext(F_SML, homemode == 2 ? "Home position set" : "Hold longer to set", W / 2, 141, soft, 0);
+        } else stext(F_SML, homemode == 2 ? "Home position set" : "Hold longer to set", W / 2, 145, note, 0);
         goto painted;
     }
     if (presetnum || camnum) {
@@ -286,28 +299,28 @@ static void paint(int on, int fail, int first)   /* first: 1 = new on the screen
         int v = presetnum ? presetnum : camnum;
         num[0] = (char)('0' + (v >= 10 ? 1 : v)); num[1] = v >= 10 ? '0' : 0; num[2] = 0;
         if (c_label) {   /* SET PATROL: label, the number being typed, the steps so far */
-            stext(F_MED, c_label, W / 2, 34, soft, 3);
+            stext(F_MED, c_label, W / 2, 35, soft, 1);
             if (notset) stext(F_LRG, c_big, W / 2, 98, white, 0);
-            else if (c_big && c_big[0] >= 'A' && c_big[0] <= 'Z') stext(F_WORD, c_big, W / 2, 104, white, 1);   /* a word: AUTO */
-            else if (c_big && c_big[0]) stext(F_BIG, c_big, W / 2, 112, white, 0);
-            if (c_note) stext(F_SML, c_note, W / 2, 145, soft, 0);
+            else if (c_big && c_big[0] >= 'A' && c_big[0] <= 'Z') stext(F_WORD, c_big, W / 2, 108, white, 1);   /* a word: AUTO */
+            else if (c_big && c_big[0]) stext(F_BIG, c_big, W / 2, 115, white, 0);
+            if (c_note) stext(F_SML, c_note, W / 2, 145, note, 0);
             goto painted;
         }
-        stext(F_MED, presetnum ? kind_label[callkind] : "CAMERA", W / 2, 34, soft, 3);
-        stext(F_BIG, num, W / 2, 112, white, 0);
+        stext(F_MED, presetnum ? kind_label[callkind] : "CAMERA", W / 2, 35, soft, 1);
+        stext(F_BIG, num, W / 2, 115, white, 0);
         if (progmode && !(holdbar >= 0 && !patloop)) {   /* pattern playing: progress */
-            rr_blend = 1; rrect(36, 122, W - 72, 6, 3, track); rr_blend = 0;
-            if (progpx > 6) rrect(36, 122, progpx, 6, 3, white);
-            stext(F_SML, progstart ? (nosta ? "No start position" : "Starting") : prognote[0] ? prognote : patloop ? "Looping" : "Playing", W / 2, 150, soft, 0);
+            rr_blend = 1; rrect(36, 124, W - 72, 6, 3, track); rr_blend = 0;
+            if (progpx > 6) rrect(36, 124, progpx, 6, 3, white);
+            stext(F_SML, progstart ? (nosta ? "No start position" : "Starting") : prognote[0] ? prognote : patloop ? "Looping" : "Playing", W / 2, 150, note, 0);
         } else if (holdbar >= 0 && !patloop) {   /* pattern: hold for loop */
             int bw = W - 72, fw = (holdbar * 215) >> 8;
             rr_blend = 1; rrect(36, 130, bw, 6, 3, track); rr_blend = 0;
             if (fw > 6) rrect(36, 130, fw, 6, 3, white);
-        } else if (patloop) stext(F_SML, "Looping", W / 2, 141, soft, 0);
-        else if (badge_note) stext(F_SML, badge_note, W / 2, 141, soft, 0);
+        } else if (patloop) stext(F_SML, "Looping", W / 2, 145, note, 0);
+        else if (badge_note) stext(F_SML, badge_note, W / 2, 145, note, 0);
     } else {
-        stext(F_MED, "TRACKING", W / 2, 34, soft, 3);
-        stext(F_BIG, on ? "ON" : "OFF", W / 2, 108, white, 0);
+        stext(F_MED, "TRACKING", W / 2, 35, soft, 1);
+        stext(F_BIG, on ? "ON" : "OFF", W / 2, 115, white, 0);
         if (allmode) {
             char b[32]; int n = 0, k;
             const char *t;
@@ -326,8 +339,8 @@ static void paint(int on, int fail, int first)   /* first: 1 = new on the screen
                 t = " OK"; for (k = 0; t[k]; k++) b[n++] = t[k];
             }
             b[n] = 0;
-            stext(F_SML, b, W / 2, 141, soft, 0);
-        } else if (fail) stext(F_SML, "No camera", W / 2, 141, soft, 0);
+            stext(F_SML, b, W / 2, 145, note, 0);
+        } else if (fail) stext(F_SML, "No camera", W / 2, 145, note, 0);
         else if (holdbar >= 0) {
             /* hold-for-all: a bar that fills while the key is held */
             int bw = W - 72, fw = (holdbar * 215) >> 8;   /* 0..200 -> 0..168 px, no division */
@@ -380,7 +393,7 @@ static void fade_out(void) { blit(160, 0); msleep(5); blit(70, 0); msleep(5); un
 static void unpaint(void)
 {
     u32 x, y;
-    int gridoff = trkwarn && !exists(GRID);
+    int gridoff = CENTRED && !exists(GRID);
     for (y = 0; y < H; y++)
         for (x = 0; x < W; x++)
             if (cur[y * W + x] && *at(x, y) == cur[y * W + x])
@@ -1844,10 +1857,6 @@ static int patrol_save(int n)
 }
 
 /* ---- persistent dot ---- */
-/* TRACKING ON label (top right, replaces the old green dot): drawn once, kept in lblc; 0 = not ours */
-#define LW 236
-#define LH 34
-static u32 lblc[LW * LH], lsaved[LW * LH];
 
 static int already_running(void)
 {
@@ -2068,11 +2077,11 @@ static void grid_build(u32 xres, u32 yres)
     for (t = 0; t < 40; t++) { if (t == 20 || t == 21) continue; gadd(cx, cy - 20 + t); gadd(cx + 1, cy - 20 + t); }
 }
 
-#define BW 232
-#define BH 40
+#define BW 264      /* mode label: same panel, top (y 16) and height as zoom and tracking */
+#define BH 52
 static u32 banc[10][BW * BH], bsaved[BW * BH];
 /* camera name label, bottom left, over the screen program's "ID:1  IP:..." text (which it hides) */
-#define NSW 560
+#define NSW 640
 #define NSH 56
 #define NSY 650          /* strip top on the 720-line screen; the ID/IP text sits at about 665..695 */
 #define CLR 0x00000001   /* "make see-through" (hides the text under it); 0 = leave alone */
@@ -2083,67 +2092,97 @@ static int twidth(int fi, const char *s, int track)
     for (; *s; s++, n++) w += gfind(f, *s)->adv;
     return n > 1 ? w + track * (n - 1) : w;
 }
-/* key[0] = camera number '1'..'9' (or '0': unknown), then the text. The number sits in a blue circle
- * at the left of the pill, so the selected camera's number is always on screen. */
-static void name_render(const char *key, u32 bg, u32 fg)
+static void ob_rbox(u32 *b, int bw, int bh, int x0, int y0, int w, int h, int r, u32 argb);
+static void ob_text(u32 *b, int bw, int bh, int fi, const char *t, int xc, int yb, u32 c);
+static void ob_textt(u32 *b, int bw, int bh, int fi, const char *t, int xc, int yb, u32 c, int track);
+/* text from x to the right, any length (ob_text alone is limited to 240 px): drawn in pieces */
+static void name_text(int fi, const char *t, int x, int yb, u32 c, int track)
 {
-    const char *nm = key + 1;
-    int num = key[0] >= '1' && key[0] <= '9', nb = num ? 36 : 0;
-    int pw = twidth(F_MED, nm, 1) + 44 + nb, sl, x, y;
-    char d[2];
-    d[0] = key[0]; d[1] = 0;
-    if (pw < 120) pw = 120;
-    if (pw > NSW - 16) pw = NSW - 16;
-    for (x = 0; x < NSW * NSH; x++) nbuf[x] = 0;
-    for (sl = 0; sl * W < NSW; sl++) {          /* drawn[] is 240 wide: draw in slices */
-        int o = sl * W;
-        for (x = 0; x < W * H; x++) drawn[x] = 0;
-        rrect(12 - o, 10, pw, 40, 20, C_RIM);
-        rrect(14 - o, 12, pw - 4, 36, 18, bg);
-        if (num) {
-            rrect(18 - o, 15, 30, 30, 15, C_BLUE);
-            stext(F_MED, d, 33 - o, 38, 0xffffffff, 0);
-        }
-        stext(F_MED, nm, 12 + nb + (pw - nb) / 2 - o, 38, fg, 1);
-        for (y = 0; y < NSH; y++) for (x = 0; x < W && o + x < NSW; x++) nbuf[y * NSW + o + x] = drawn[y * W + x];
+    while (*t) {
+        char p[40]; int k = 0, w;
+        while (t[k] && k < 39) { p[k] = t[k]; p[k + 1] = 0; k++; if (twidth(fi, p, track) > 190) break; }
+        w = twidth(fi, p, track);
+        ob_textt(nbuf, NSW, NSH, fi, p, x + w / 2, yb, c, track);
+        x += w + track; t += k;
     }
 }
-/* ---- tracking chips: every camera's tracking state, top right, left of the TRACKING ON label ----
- * A dark pill "TRACK" + one round chip with its number per camera: green = on, grey = off, red = no
- * answer for 6 s; the selected camera's chip has a white ring. No camera tracking: no pill. Read from TRKALL (track_poll_all). */
-#define TKW 240
-#define TKH 34
+/* camera name panel, same style, height (52) and margins as the zoom and tracking panels.
+ * key[0] = camera number '1'..'9' (else no tile), then the name, then maybe "  -  " and a state
+ * ("Connecting", "Reconnecting": grey; warn: "No connection" on a red tag). */
+static void name_render(const char *key, int warn)
+{
+    char nm[48], d[2];
+    const char *st = "", *t = key + 1;
+    int num = key[0] >= '1' && key[0] <= '9', x, k = 0, pw, tw, sw, tx = num ? 56 : 16, tr = 1;
+    while (t[k] && k < 47) {
+        if (t[k] == ' ' && t[k + 1] == ' ' && t[k + 2] == '-' && t[k + 3] == ' ' && t[k + 4] == ' ') { st = t + k + 5; break; }
+        nm[k] = t[k]; k++;
+    }
+    nm[k] = 0;
+    sw = *st ? twidth(F_SML, st, 0) + (warn ? 18 : 8) : 0;
+    for (;;) {   /* a very long name is cut so the panel fits */
+        tw = twidth(F_MED, nm, tr);
+        pw = tx + tw + (sw ? 10 + sw + 8 : 16);
+        if (pw <= NSW - 32 || k <= 1) break;
+        if (tr) { tr = 0; continue; }   /* first set the letters closer */
+        nm[--k] = 0;
+    }
+    for (x = 0; x < NSW * NSH; x++) nbuf[x] = 0;
+    ob_rbox(nbuf, NSW, NSH, 24, 2, pw, 52, 12, PLATE);
+    if (num) {
+        d[0] = key[0]; d[1] = 0;
+        ob_rbox(nbuf, NSW, NSH, 32, 10, 36, 36, 8, 0xffffffff);
+        ob_text(nbuf, NSW, NSH, F_MED, d, 50, 37, 0xff141414);
+    }
+    name_text(F_MED, nm, 24 + tx, 37, 0xffffffff, tr);
+    if (sw) {
+        x = 24 + tx + tw + 10;
+        if (warn) ob_rbox(nbuf, NSW, NSH, x, 10, sw, 36, 8, 0xffa83030);
+        name_text(F_SML, st, x + (warn ? 9 : 4), 35, warn ? 0xffffffff : 0xffcdd2d9, 0);
+    }
+}
+/* ---- tracking panel (top right, above the pop-up badges) ----
+ * One see-through panel in the style of the lens scales: the word TRACKING (on a green tag while the camera on the screen
+ * is tracking) and one tile per camera: green = tracking, plain number = off, red = no answer for 6 s; white outline =
+ * the camera on the screen. No camera tracking: no panel. Camera states come from TRKALL (track_poll_all). */
+#define TKW 392     /* 5 cameras fit; stays clear of the zoom scale (ends at x 840) */
+#define TKH 52      /* same top (y 16) and height as the zoom panel: one row */
+#define TKT 34      /* tile width */
+#define TKI 36      /* tile height */
 static u32 tkbuf[TKW * TKH], tksaved[TKW * TKH];
-/* key: 3 chars per camera: number ('1'..'9', '+' for 10 and up), state '1' / '0' / '-', 's' = selected */
+static void ob_rbox(u32 *b, int bw, int bh, int x0, int y0, int w, int h, int r, u32 argb);
+static void ob_text(u32 *b, int bw, int bh, int fi, const char *t, int xc, int yb, u32 c);
+/* key: 3 chars per camera: number ('1'..'9', '+' for 10 and up), state '1' / '0' / '-', 's' = on the screen;
+ * then 'T' if the camera on the screen is tracking (also when it is not among the cameras listed) */
 static void trk_render(const char *key)
 {
-    /* the pill grows to the left, towards the zoom display (top centre, ends 170 px left of the pill's right
-     * edge): from 3 chips the word TRACK is left out, from 4 the chips sit closer, so 5 still fit in 162 px */
-    int n = 0, i, x, y, tw, pw, x0, cx, step;
-    while (key[n * 3]) n++;
-    tw = n <= 2 ? twidth(F_SML, "TRACK", 1) + 10 : 0;
-    step = n >= 4 ? 30 : 32;
-    pw = 12 + tw + n * step;
+    int n = 0, i, x, y, lw = twidth(F_MED, "TRACKING", 1) + 24, pw, x0, cx, on;
+    while (key[n * 3] && key[n * 3] != 'T') n++;
+    on = key[n * 3] == 'T';
+    pw = 8 + lw + (n ? 6 + n * 40 : 0) + 8;
     if (pw > TKW) pw = TKW;
     x0 = TKW - pw;
-    for (i = 0; i < W * H; i++) drawn[i] = 0;
-    rrect(x0, 0, pw, TKH, 17, C_RIM);
-    rrect(x0 + 2, 2, pw - 4, TKH - 4, 15, 0xe81c2430);
-    if (tw) stext(F_SML, "TRACK", x0 + 12 + (tw - 10) / 2, 23, 0xffd8dde4, 1);
-    cx = x0 + 12 + tw;
-    if (!tw) cx = x0 + 8;
-    for (i = 0; i < n && cx + 28 <= TKW - 2; i++, cx += step) {
+    for (i = 0; i < TKW * TKH; i++) tkbuf[i] = 0;
+    ob_rbox(tkbuf, TKW, TKH, x0, 0, pw, TKH, 12, PLATE);
+    if (on) ob_rbox(tkbuf, TKW, TKH, x0 + 8, 8, lw, TKI, 8, 0xff2e9e4f);
+    ob_text(tkbuf, TKW, TKH, F_MED, "TRACKING", x0 + 8 + lw / 2, 35, on ? 0xffffffff : 0xffe1e5e9);
+    for (i = 0, cx = x0 + 8 + lw + 9; i < n && cx + TKT <= TKW; i++, cx += 40) {
         char d[2], st = key[i * 3 + 1];
         d[0] = key[i * 3]; d[1] = 0;
-        if (key[i * 3 + 2] == 's') rrect(cx - 3, 1, 32, 32, 16, 0xffffffff);
-        if (st == '1') rrect(cx, 4, 26, 26, 13, C_GREEN);
-        else {
-            rrect(cx, 4, 26, 26, 13, st == '0' ? 0xff7a8494 : 0xff8a3a3a);
-            rrect(cx + 2, 6, 22, 22, 11, 0xff1c2430);
+        if (key[i * 3 + 2] == 's') {   /* outline: a white tile, then its inside put back to the plate */
+            static u32 plate[TKT * TKI];
+            for (y = 0; y < TKI; y++) for (x = 0; x < TKT; x++) plate[y * TKT + x] = tkbuf[(8 + y) * TKW + cx + x];
+            ob_rbox(tkbuf, TKW, TKH, cx - 2, 6, TKT + 4, TKI + 4, 10, 0xffffffff);
+            for (y = 0; y < TKI; y++) for (x = 0; x < TKT; x++) {
+                u32 *q = &tkbuf[(8 + y) * TKW + cx + x], cv = corner_cov(x, y, TKT, TKI, 8), r = 0; int sh;
+                for (sh = 0; sh < 32; sh += 8)
+                    r |= (mul255((*q >> sh) & 255, 255 - cv) + mul255((plate[y * TKT + x] >> sh) & 255, cv)) << sh;
+                *q = r;
+            }
         }
-        stext(F_MED, d, cx + 13, 25, st == '1' ? 0xffffffff : st == '0' ? 0xffaab2be : 0xffff6a6a, 0);
+        if (st != '0') ob_rbox(tkbuf, TKW, TKH, cx, 8, TKT, TKI, 8, st == '1' ? 0xff2e9e4f : 0xffa83030);
+        ob_text(tkbuf, TKW, TKH, F_MED, d, cx + TKT / 2, 35, st == '0' ? 0xffc8cdd4 : 0xffffffff);
     }
-    for (y = 0; y < TKH; y++) for (x = 0; x < TKW; x++) tkbuf[y * TKW + x] = drawn[y * W + x];
 }
 static long now_s(void);
 /* build the key from TRKALL; "" when there is nothing fresh to show (no list, or no poll for 8 s) */
@@ -2204,10 +2243,12 @@ static void trk_key(char *key)
 #define FOC_LO 1398
 #define FOC_HI 7356
 #define OFW 84
-#define OFH 380
-#define OFY 228     /* top of the focus panel, below the pop-up badges (y 48..208) */
+#define OFH 364
+#define OFY 256     /* focus panel: 20 px below the pop-up badges (y 76..236), 32 px above the speed panel (y 652) */
 #define OEW 400
-#define OEH 72
+#define OEH 52
+#define OEY 592     /* exposure panel y 592..644: must stay above NSY. The screen program writes and wipes its own
+                     * text on the camera name's row, which made this panel flash at every camera change (tried) */
 #define LENS_OFF "/mnt/mtd/oem/etc/ptzlens.off"   /* web page: lens display switched off */
 static int lens_moved = -100;   /* tick of the last change seen in the lens reading */
 #define OZW 400
@@ -2240,18 +2281,18 @@ static void ob_rbox(u32 *b, int bw, int bh, int x0, int y0, int w, int h, int r,
         b[Y * bw + X] = pblend(b[Y * bw + X], premul(((u32)mul255(argb >> 24, cv) << 24) | (argb & 0xffffff)));
     }
 }
-static void ob_text(u32 *b, int bw, int bh, int fi, const char *t, int xc, int yb, u32 c)
+static void ob_textt(u32 *b, int bw, int bh, int fi, const char *t, int xc, int yb, u32 c, int track)
 {
     int x, y, ox = xc - W / 2, oy = yb - 100;
     for (x = 0; x < W * H; x++) drawn[x] = 0;
-    stext(fi, t, W / 2, 100, c, 1);
+    stext(fi, t, W / 2, 100, c, track);
     for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
         u32 v = drawn[y * W + x];
         int X = ox + x, Y = oy + y;
         if (v && X >= 0 && Y >= 0 && X < bw && Y < bh) b[Y * bw + X] = pblend(b[Y * bw + X], v);
     }
 }
-#define PLATE 0x99000000   /* dark see-through backing: readable over any picture, keeps the grid off */
+static void ob_text(u32 *b, int bw, int bh, int fi, const char *t, int xc, int yb, u32 c) { ob_textt(b, bw, bh, fi, t, xc, yb, c, 1); }
 #define INK   0xff141414
 /* filled tag (like a camera's boxed mode tag): colour box, dark letters */
 static void ob_tag(u32 *b, int bw, int bh, int x, int y, int w, const char *t, u32 c)
@@ -2268,14 +2309,16 @@ static void focus_grid(void)
     int i, x;
     if (!foc_grid) return;
     for (i = 0; i < 4; i++) for (x = 0; x < OFW; x++) {
-        u32 *p = &ofbuf[(gy[i] - OFY) * OFW + x];
+        u32 *p;
+        if (gy[i] < OFY || gy[i] >= OFY + OFH) break;
+        p = &ofbuf[(gy[i] - OFY) * OFW + x];
         if (*p) *p = pblend(GRIDC, *p);
     }
 }
 static void focus_render(u32 fm, u32 fp)
 {
     u32 white = 0xffffffff, amber = 0xfff2b21c, c = fm == 3 ? amber : white;
-    int i, cx = OFW / 2, top = 84, len = 224, my;
+    int i, cx = OFW / 2, top = 84, len = OFH - 156, my;
     char n[8];
     static u32 base[OFW * OFH]; static int bm = -1, bg = -1;   /* the parts that stay the same, for this mode and grid */
     if (bm == (int)fm && bg == foc_grid) { for (i = 0; i < OFW * OFH; i++) ofbuf[i] = base[i]; goto moving; }
@@ -2296,7 +2339,7 @@ moving:
     if (fp < FOC_LO) fp = FOC_LO;
     if (fp > FOC_HI) fp = FOC_HI;
     my = top + (int)udiv((FOC_HI - fp) * (u32)len, FOC_HI - FOC_LO) + 1;   /* far at the top */
-    ob_rbox(ofbuf, OFW, OFH, cx - 22, my - 5, 45, 11, 4, 0xff000000);    /* marker with a dark rim */
+    ob_rbox(ofbuf, OFW, OFH, cx - 22, my - 5, 45, 11, 4, 0xff0c0e12);    /* marker with a dark rim */
     ob_rbox(ofbuf, OFW, OFH, cx - 20, my - 3, 41, 7, 3, c);
     utoa(fp, n);
     ob_text(ofbuf, OFW, OFH, F_MED, n, cx, OFH - 18, c);
@@ -2304,25 +2347,27 @@ moving:
 static void expo_render(u32 ae, u32 eo, u32 el, int px)   /* px: pointer offset from -7, in pixels (glides) */
 {
     u32 white = 0xffffffff, amber = 0xfff2b21c;
-    int i, x0 = 100, st = 20, ln = 40, lv = (ae == 0 && eo == 2 && el <= 14) ? (int)el : 7;
+    int i, x0 = 100, st = 20, ln = 32, lv = (ae == 0 && eo == 2 && el <= 14) ? (int)el : 7;
     const char *tag = ae == 0 ? "AE" : ae == 3 ? "M" : ae == 10 ? "SHUT" : ae == 11 ? "IRIS" : ae == 13 ? "BRT" : "AE?";
     u32 c = (ae != 0 || lv != 7) ? amber : white;
     static const char *lab[5] = { "-6", "-3", "0", "+3", "+6" };
     for (i = 0; i < OEW * OEH; i++) oebuf[i] = 0;
     if (ae != 0) {   /* compensation only applies in auto exposure: just the mode tag */
         ob_rbox(oebuf, OEW, OEH, 0, 0, 96, OEH, 12, PLATE);
-        ob_tag(oebuf, OEW, OEH, 10, 21, 76, tag, c);
+        ob_rbox(oebuf, OEW, OEH, 8, 8, 80, 36, 8, c);
+        ob_text(oebuf, OEW, OEH, F_MED, tag, 48, 35, INK);
         return;
     }
     ob_rbox(oebuf, OEW, OEH, 0, 0, OEW, OEH, 12, PLATE);
-    ob_tag(oebuf, OEW, OEH, 12, 21, 64, tag, c);
+    ob_rbox(oebuf, OEW, OEH, 8, 8, 64, 36, 8, c);
+    ob_text(oebuf, OEW, OEH, F_MED, tag, 40, 35, INK);
     ob_rect(oebuf, OEW, OEH, x0 - 1, ln, 14 * st + 3, 3, white);                     /* scale */
     for (i = 0; i <= 14; i++) {
-        int major = i == 1 || i == 4 || i == 7 || i == 10 || i == 13, th = major ? 12 : 7;
+        int major = i == 1 || i == 4 || i == 7 || i == 10 || i == 13, th = major ? 9 : 5;
         ob_rect(oebuf, OEW, OEH, x0 + i * st - 1, ln - th, 3, th, white);
     }
-    for (i = 0; i < 5; i++) ob_text(oebuf, OEW, OEH, F_MED, lab[i], x0 + (1 + 3 * i) * st, 24, white);
-    for (i = 0; i < 12; i++) ob_rect(oebuf, OEW, OEH, x0 + px - i, ln + 6 + i, 2 * i + 1, 1, c);   /* pointer */
+    for (i = 0; i < 5; i++) ob_text(oebuf, OEW, OEH, F_SML, lab[i], x0 + (1 + 3 * i) * st, 20, white);
+    for (i = 0; i < 11; i++) ob_rect(oebuf, OEW, OEH, x0 + px - i, ln + 5 + i, 2 * i + 1, 1, c);   /* pointer */
 }
 static void zoom_render(u32 zp)
 {
@@ -2332,7 +2377,7 @@ static void zoom_render(u32 zp)
     static u32 base[OZW * OZH]; static int ready;   /* the parts that never change are drawn once */
     if (ready) { for (i = 0; i < OZW * OZH; i++) ozbuf[i] = base[i]; goto moving; }
     for (i = 0; i < OZW * OZH; i++) ozbuf[i] = 0;
-    ob_rbox(ozbuf, OZW, OZH, 0, 0, OZW, OZH, 12, 0xcc000000);   /* darker than the other plates: the top of the picture is often bright */
+    ob_rbox(ozbuf, OZW, OZH, 0, 0, OZW, OZH, 12, PLATE);
     ob_tag(ozbuf, OZW, OZH, 10, 11, 34, "W", white);            /* filled tags, like AF / AE */
     ob_tag(ozbuf, OZW, OZH, x0 + len + 14, 11, 34, "T", white);
     ob_rect(ozbuf, OZW, OZH, x0, 24, len + 4, 4, white);
@@ -2342,7 +2387,7 @@ static void zoom_render(u32 zp)
 moving:
     if (zp > ZOOM_MAX) zp = ZOOM_MAX;
     mx = x0 + 2 + (int)udiv(zp * (u32)len, ZOOM_MAX);
-    ob_rbox(ozbuf, OZW, OZH, mx - 8, 7, 17, 39, 6, 0xff000000);
+    ob_rbox(ozbuf, OZW, OZH, mx - 8, 7, 17, 39, 6, 0xff0c0e12);
     ob_rbox(ozbuf, OZW, OZH, mx - 6, 9, 13, 35, 5, white);
     ob_rect(ozbuf, OZW, OZH, 318, 12, 2, 28, 0x66ffffff);   /* divider */
     n[0] = 'Z'; n[1] = ' '; utoa((zp * 99) >> 14, n + 2);   /* 0..99 like a camcorder */
@@ -2393,7 +2438,7 @@ static int cam_number(const char *ip)
     return 0;
 }
 /* the screen program's own status line (ID / IP / connect messages) is hidden while the pill shows */
-#define TBX 900                 /* text band: x 0..899, rows NSY+6 .. NSY+53 */
+#define TBX 864          /* up to the speed / number panel (CPX): it used to reach 900 and wiped that panel's left edge */
 #define TBY0 6
 #define TBY1 54
 static u32 tbsave[(TBY1 - TBY0) * TBX];
@@ -2424,7 +2469,11 @@ static int name_want(char *ip, char *nm, int max)   /* selected camera (ip) and 
  * one row per scene 1-10 (the number keys): number in a blue circle, name, then each camera's preset,
  * e.g. "Stage 3 · Audience 1" (first word of the camera's name, else Cam n). Drawn in 240x160 tiles. */
 #define SPW 500
-#define SPMAXH 480
+#define SPMAXH 560
+#define SPY 76             /* top of the list, 8 px under the mode label */
+#define SPR 44             /* row height */
+#define SPP 0xde2e2e37     /* backing: denser than PLATE, small text has to stay readable */
+#define SPX 16             /* text margin */
 static u32 spbuf[SPW * SPMAXH], spsaved[SPW * SPMAXH];
 static int sph, spbar;   /* spbar: y of the profile panel's dividing line (shows the hold bar), 0 = none */
 static int sp_left(int fi, const char *t, int x, int base, u32 col, int track, int ox, int oy)
@@ -2477,21 +2526,20 @@ static void sp_render(char *txt, int len)
         }
         p0 = e + 1;
     }
-    sph = 50 + (rows ? rows : 1) * 38 + 8; spbar = 0;
+    sph = 48 + (rows ? rows : 1) * SPR + 8; spbar = 0;
     for (k = 0; k < SPW * sph; k++) spbuf[k] = 0;
     for (oy = 0; oy < sph; oy += H)
         for (ox = 0; ox < SPW; ox += W) {
             for (k = 0; k < W * H; k++) drawn[k] = 0;
-            rrect(-ox, -oy, SPW, sph, 18, C_RIM);
-            rrect(2 - ox, 2 - oy, SPW - 4, sph - 4, 16, 0xe81c2430);
-            sp_left(F_SML, rows ? "SCENES  -  press a number" : "SCENES", 20, 32, soft, 1, ox, oy);
-            if (!rows) sp_left(F_SML, "None yet: make them on the web page", 20, 72, white, 0, ox, oy);
+            rrect(-ox, -oy, SPW, sph, 12, SPP);
+            sp_left(F_SML, rows ? "Scenes: press a number" : "Scenes", SPX, 32, soft, 0, ox, oy);
+            if (!rows) sp_left(F_SML, "None yet: make them on the web page", SPX, 76, white, 0, ox, oy);
             for (k = 0; k < rows; k++) {
-                int y0 = 48 + k * 38, sw = twidth(F_SML, steps[k], 0), room = SPW - 62 - 22 - sw - 14, n;
+                int y0 = 48 + k * SPR, sw = twidth(F_SML, steps[k], 0), room = SPW - 56 - SPX - sw - 14, n;
                 char d[3], nm[28];
                 d[0] = (char)('0' + (nums[k] == 10 ? 0 : nums[k])); d[1] = 0;
-                rrect(16 - ox, y0 - oy, 30, 30, 15, C_BLUE);
-                stext(F_MED, d, 31 - ox, y0 + 23 - oy, white, 0);
+                rrect(8 - ox, y0 - oy, 36, 36, 8, white);
+                stext(F_MED, d, 26 - ox, y0 + 27 - oy, 0xff141414, 0);
                 for (n = 0; names[k][n]; n++) nm[n] = names[k][n];
                 nm[n] = 0;
                 if (twidth(F_MED, nm, 0) > room) {   /* too long: cut a letter at a time and end with ... */
@@ -2501,8 +2549,8 @@ static void sp_render(char *txt, int len)
                         nm[n] = '.'; nm[n + 1] = '.'; nm[n + 2] = '.'; nm[n + 3] = 0;
                     } while (n > 1 && twidth(F_MED, nm, 0) > room);
                 }
-                sp_left(F_MED, nm, 58, y0 + 23, white, 0, ox, oy);
-                sp_left(F_SML, steps[k], SPW - 22 - sw, y0 + 21, soft, 0, ox, oy);
+                sp_left(F_MED, nm, 56, y0 + 27, white, 0, ox, oy);
+                sp_left(F_SML, steps[k], SPW - SPX - sw, y0 + 25, soft, 0, ox, oy);
             }
             for (y = 0; y < H && oy + y < sph; y++)
                 for (x = 0; x < W && ox + x < SPW; x++) spbuf[(oy + y) * SPW + ox + x] = drawn[y * W + x];
@@ -2578,49 +2626,48 @@ static void pp_render(const char *txt, int msg)
         if (j < 118) ln[nl][j++] = txt[k];
     }
     if (msg) {   /* long text: second half on a third line */
-        if (!ln[2][0] && twidth(F_SML, ln[1], 0) > SPW - 40) {
+        if (!ln[2][0] && twidth(F_SML, ln[1], 0) > SPW - 2 * SPX) {
             int c = 0, w = 0;
-            for (k = 1; ln[1][k]; k++) if (ln[1][k] == ' ') { ln[1][k] = 0; w = twidth(F_SML, ln[1], 0); ln[1][k] = ' '; if (w <= SPW - 40) c = k; }
+            for (k = 1; ln[1][k]; k++) if (ln[1][k] == ' ') { ln[1][k] = 0; w = twidth(F_SML, ln[1], 0); ln[1][k] = ' '; if (w <= SPW - 2 * SPX) c = k; }
             if (c) { for (k = 0; ln[1][c + 1 + k]; k++) ln[2][k] = ln[1][c + 1 + k]; ln[2][k] = 0; ln[1][c] = 0; }
         }
         sph = 58 + (ln[1][0] ? 28 : 0) + (ln[2][0] ? 28 : 0);
     } else {
         rd_text(PROF_DIR "active", act, sizeof(act)); a = act[0] - '0';
         for (k = 1; k <= 8; k++) if ((!n || k == n) && prof_name(k, nm[rows])) num[rows++] = k;
-        sph = 48 + (rows ? rows : 1) * 38 + (ln[1][0] ? 28 : 0) + (kind == 1 && ln[2][0] ? 28 : 0) + 16 + (kind == 2 ? 2 : 3) * 28 + 12;
+        sph = 48 + (rows ? rows : 1) * SPR + (ln[1][0] ? 28 : 0) + (kind == 1 && ln[2][0] ? 28 : 0) + 16 + (kind == 2 ? 2 : 3) * 28 + 12;
     }
-    for (k = 1; k < 3; k++) pp_fit(F_SML, ln[k], SPW - 40);
+    for (k = 1; k < 3; k++) pp_fit(F_SML, ln[k], SPW - 2 * SPX);
     for (k = 0; k < SPW * sph; k++) spbuf[k] = 0;
     for (oy = 0; oy < sph; oy += H)
         for (ox = 0; ox < SPW; ox += W) {
             for (k = 0; k < W * H; k++) drawn[k] = 0;
-            rrect(-ox, -oy, SPW, sph, 18, C_RIM);
-            rrect(2 - ox, 2 - oy, SPW - 4, sph - 4, 16, 0xe81c2430);
+            rrect(-ox, -oy, SPW, sph, 12, SPP);
             if (msg) {
-                sp_left(F_MED, ln[0], 20, 37, white, 0, ox, oy);
-                if (ln[1][0]) sp_left(F_SML, ln[1], 20, 66, soft, 0, ox, oy);
-                if (ln[2][0]) sp_left(F_SML, ln[2], 20, 94, soft, 0, ox, oy);
+                sp_left(F_MED, ln[0], SPX, 37, white, 0, ox, oy);
+                if (ln[1][0]) sp_left(F_SML, ln[1], SPX, 66, soft, 0, ox, oy);
+                if (ln[2][0]) sp_left(F_SML, ln[2], SPX, 94, soft, 0, ox, oy);
             } else {
-                sp_left(F_SML, kind == 1 ? "Switch to this profile?" : kind == 2 ? "Replace this profile?" : "Profiles for each place", 20, 32, soft, 1, ox, oy);
-                if (!rows) sp_left(F_SML, "None saved yet", 20, 72, white, 0, ox, oy);
+                sp_left(F_SML, kind == 1 ? "Switch to this profile?" : kind == 2 ? "Replace this profile?" : "Profiles for each place", SPX, 32, soft, 0, ox, oy);
+                if (!rows) sp_left(F_SML, "None saved yet", SPX, 76, white, 0, ox, oy);
                 for (k = 0; k < rows; k++) {
-                    int y0 = 48 + k * 38, w = twidth(F_SML, "In use", 0); char d[2];
+                    int y0 = 48 + k * SPR, w = twidth(F_SML, "In use", 0) + 20; char d[2];
                     d[0] = (char)('0' + num[k]); d[1] = 0;
-                    rrect(16 - ox, y0 - oy, 30, 30, 15, kind ? amber : C_BLUE);
-                    stext(F_MED, d, 31 - ox, y0 + 23 - oy, kind ? 0xff1e1e1e : white, 0);
-                    if (num[k] == a) sp_left(F_SML, "In use", SPW - 22 - w, y0 + 21, soft, 0, ox, oy);
-                    pp_fit(F_MED, nm[k], SPW - 58 - 22 - w - 14);
-                    sp_left(F_MED, nm[k], 58, y0 + 23, white, 0, ox, oy);
+                    rrect(8 - ox, y0 - oy, 36, 36, 8, kind ? amber : white);
+                    stext(F_MED, d, 26 - ox, y0 + 27 - oy, 0xff141414, 0);
+                    if (num[k] == a) { rrect(SPW - 8 - w - ox, y0 - oy, w, 36, 8, 0xff2e9e4f); sp_left(F_SML, "In use", SPW - 8 - w + 10, y0 + 25, white, 0, ox, oy); }
+                    pp_fit(F_MED, nm[k], SPW - 56 - 8 - w - 14);
+                    sp_left(F_MED, nm[k], 56, y0 + 27, white, 0, ox, oy);
                 }
-                fy = 48 + (rows ? rows : 1) * 38;
-                for (k = 1; k < 3; k++) if (ln[k][0]) { sp_left(F_SML, ln[k], 20, fy + 21, k == 2 || !kind ? amber : soft, 0, ox, oy); fy += 28; }
-                rrect(20 - ox, fy + 6 - oy, SPW - 40, 2, 0, C_RIM);
+                fy = 48 + (rows ? rows : 1) * SPR;
+                for (k = 1; k < 3; k++) if (ln[k][0]) { sp_left(F_SML, ln[k], SPX, fy + 21, k == 2 || !kind ? amber : soft, 0, ox, oy); fy += 28; }
+                rrect(SPX - ox, fy + 6 - oy, SPW - 2 * SPX, 2, 0, C_RIM);
                 spbar = fy + 6;
                 fy += 16;
                 for (k = 0; k < 3 && ft[kind][k][0]; k++) {
                     int w = twidth(F_SML, ft[kind][k][1], 0);
-                    sp_left(F_SML, ft[kind][k][0], 20, fy + 21, white, 0, ox, oy);
-                    sp_left(F_SML, ft[kind][k][1], SPW - 22 - w, fy + 21, soft, 0, ox, oy);
+                    sp_left(F_SML, ft[kind][k][0], SPX, fy + 21, white, 0, ox, oy);
+                    sp_left(F_SML, ft[kind][k][1], SPW - SPX - w, fy + 21, soft, 0, ox, oy);
                     fy += 28;
                 }
             }
@@ -2913,6 +2960,116 @@ static void pill_guard(u32 yoff)
             if ((v >> 24) && v != GRIDC) { pill_fix(yoff); return; }
         }
 }
+/* ---- corner panel (bottom right, in line with the camera name): speeds and typed numbers ----
+ * The hook (ptzkeys.c) writes "<label>\t<number>" to CORNER while the screen program would show its own text there. */
+#define CORNER "/tmp/ptzcorner"
+#define CPW 392
+#define CPH 52
+#define CPX 864      /* right edge at x 1256, like the tracking and focus panels */
+#define CPY 652
+#define SPEEDS "/tmp/ptzspeeds"   /* "<pan 1-8><zoom 1-8>". The controller starts at 4 and 4 and keeps the speeds until it
+                                  * is switched off (also when only qt or this program restarts), like this file */
+static u32 cpbuf[CPW * CPH], cpcur[CPW * CPH], cpsaved[CPW * CPH];
+static int lens_up;          /* the lens scales are on the screen */
+/* both speeds, always on together with the lens scales; act: 1 pan, 2 zoom is being changed (its word is white) */
+static void speeds_render(int pan, int zoom, int act)
+{
+    int k, i, x, pw = 16 + 16, w[2]; char d[2];
+    static const char *const nm[2] = { "PAN", "ZOOM" };
+    for (k = 0; k < 2; k++) { w[k] = twidth(F_SML, nm[k], 1); pw += w[k] + 10 + 69 + 10 + 16; }
+    pw += 30;
+    for (i = 0; i < CPW * CPH; i++) cpbuf[i] = 0;
+    x = CPW - pw;
+    ob_rbox(cpbuf, CPW, CPH, x, 0, pw, CPH, 12, PLATE);
+    x += 16;
+    for (k = 0; k < 2; k++) {
+        int v = k ? zoom : pan;
+        ob_text(cpbuf, CPW, CPH, F_SML, nm[k], x + w[k] / 2, 33, act == k + 1 ? 0xffffffff : 0xffcdd2d9);
+        x += w[k] + 10;
+        for (i = 0; i < 8; i++, x += 9) ob_rbox(cpbuf, CPW, CPH, x, 17, 6, 18, 2, i < v ? 0xffffffff : 0x46ffffff);
+        x += 7;
+        d[0] = (char)('0' + v); d[1] = 0;
+        ob_text(cpbuf, CPW, CPH, F_MED, d, x + 8, 35, 0xffffffff);
+        x += 16;
+        if (!k) { ob_rbox(cpbuf, CPW, CPH, x + 14, 12, 2, 28, 0, 0x46ffffff); x += 30; }
+    }
+}
+static void corner_render(const char *t)   /* "<label>\t<number>" */
+{
+    char lb[28], v[8]; int i, k = 0, lw, tw = 0, bars = 0, val = 0, tile, pw, x;
+    while (t[k] && t[k] != '\t' && k < 27) { lb[k] = t[k]; k++; }
+    lb[k] = 0;
+    while (*t && *t != '\t') t++;
+    if (*t) t++;
+    for (k = 0; t[k] && k < 5; k++) { v[k] = t[k]; val = t[k] >= '0' && t[k] <= '9' ? val * 10 + (t[k] - '0') : 0; }
+    v[k] = 0;
+    if (streq(lb, "PT SPEED")) { lb[1] = 'A'; lb[2] = 'N'; lb[3] = ' '; lb[4] = 'S'; lb[5] = 'P'; lb[6] = 'E'; lb[7] = 'E'; lb[8] = 'D'; lb[9] = 0; bars = 1; }
+    else if (streq(lb, "ZOOM SPEED")) bars = 1;
+    tile = k > 0 || (lb[0] == 'S' && lb[1] == 'E' && lb[2] == 'T') || streq(lb, "CAMERA");   /* empty tile: type a number */
+    lw = twidth(F_MED, lb, 1);
+    if (lw > 232) lw = 232;
+    if (tile) { tw = twidth(F_MED, v, 1) + 20; if (tw < 36) tw = 36; }
+    pw = 16 + lw + (bars ? 14 + 8 * 14 - 4 : 0) + (tile ? 12 + tw + 8 : 16);
+    for (i = 0; i < CPW * CPH; i++) cpbuf[i] = 0;
+    x = CPW - pw;
+    ob_rbox(cpbuf, CPW, CPH, x, 0, pw, CPH, 12, PLATE);
+    ob_text(cpbuf, CPW, CPH, F_MED, lb, x + 16 + lw / 2, 35, 0xffffffff);
+    x += 16 + lw + 14;
+    if (bars) for (i = 0; i < 8; i++, x += 14) ob_rbox(cpbuf, CPW, CPH, x, 16, 10, 20, 3, i < val ? 0xffffffff : 0x46ffffff);
+    if (tile) {
+        ob_rbox(cpbuf, CPW, CPH, CPW - 8 - tw, 8, tw, 36, 8, k ? 0xffffffff : 0x46ffffff);
+        if (k) ob_text(cpbuf, CPW, CPH, F_MED, v, CPW - 8 - tw / 2, 35, 0xff141414);
+    }
+}
+static void corner_tick(u32 yoff, int hidden)   /* every 20 ms */
+{
+    static char cur[64], in[64], last[64]; static int shown; static u32 seen, since, cnt; static char spd[3];
+    char want[64], sp[8]; int n = rd_text(CORNER, in, sizeof(in)), i, speed, full = ov_full, quick = ov_quick;
+    u32 now = now_ms();
+    want[0] = 0;
+    speed = n <= 0 ? 0 : in[0] == 'P' && in[1] == 'T' ? 1 : in[0] == 'Z' && in[5] == 'S' ? 2 : 0;
+    if (n > 0) {
+        seen = now;
+        if (!streq(in, last)) { since = now; for (i = 0; i < 64; i++) last[i] = in[i]; }
+        if (!(speed && lens_up) && !(in[0] == 'C' && in[2] == 'M' && now - since >= 10000 /* CAM pressed, then nothing */))
+            for (i = 0; i < 64; i++) want[i] = in[i];
+    } else if (n == 0 || (shown && cur[0] != 1 && now - seen < 60)) {   /* being rewritten right now */
+        for (i = 0; i < 64; i++) want[i] = cur[i];
+    } else last[0] = 0;
+    if (!spd[0]) {
+        spd[0] = spd[1] = '4';
+        if (rd_text(SPEEDS, sp, sizeof(sp)) >= 2 && sp[0] >= '1' && sp[0] <= '8' && sp[1] >= '1' && sp[1] <= '8') { spd[0] = sp[0]; spd[1] = sp[1]; }
+    }
+    if (speed) {   /* a speed was changed: remember it */
+        const char *t = in;
+        while (*t && *t != '\t') t++;
+        if (*t && t[1] >= '1' && t[1] <= '8' && !t[2] && spd[speed - 1] != t[1]) {
+            long f;
+            spd[speed - 1] = t[1];
+            f = sys(SYS_open, (long)SPEEDS, 01 | 0100, 0644, 0, 0, 0);
+            if (f >= 0) { sys(SYS_write, f, (long)spd, 2, 0, 0, 0); sys(SYS_close, f, 0, 0, 0, 0, 0); }
+        }
+    }
+    if (!want[0] && lens_up) {
+        want[0] = 1; want[1] = spd[0]; want[2] = spd[1]; want[3] = (char)('0' + speed); want[4] = 0;
+    }
+    if (hidden) want[0] = 0;
+    ov_full = 0;
+    if (!want[0]) {
+        if (shown) { ov_quick = 0; ov_show(0, cpcur, cpsaved, CPW, CPH, CPX, (int)(yoff + CPY)); shown = 0; cur[0] = 0; }
+    } else {
+        int diff = !shown || !streq(want, cur);
+        if (diff) {
+            for (i = 0; i < 64; i++) cur[i] = want[i];
+            if (cur[0] == 1) speeds_render(cur[1] - '0', cur[2] - '0', cur[3] - '0'); else corner_render(cur);
+        }
+        /* only the pixels that change are written: no wipe in between, so nothing flickers */
+        ov_quick = diff && shown;
+        if (diff || ++cnt % 3 == 0) ov_show(cpbuf, cpcur, cpsaved, CPW, CPH, CPX, (int)(yoff + CPY));
+        shown = 1;
+    }
+    ov_full = full; ov_quick = quick;
+}
 /* a number or ENTER is held in the profile list: its dividing line grows into a filling amber bar (every 20 ms) */
 static void prof_bar(u32 yoff)
 {
@@ -2930,15 +3087,15 @@ static void prof_bar(u32 yoff)
     if (go) {
         u32 el = now_ms() - t0;
         if (el < 150) return;                        /* a tap shows nothing */
-        w = need > 150 ? (int)udiv((el - 150) * (SPW - 40), (u32)(need - 150)) : 0;
-        if (w > SPW - 40) w = SPW - 40;
+        w = need > 150 ? (int)udiv((el - 150) * (SPW - 2 * SPX), (u32)(need - 150)) : 0;
+        if (w > SPW - 2 * SPX) w = SPW - 2 * SPX;
         if (w == px) return;
     }
     if (!go && !(spbar && y0 == spbar - 2)) { on = 0; return; }
     for (y = 0; y < 6; y++)
-        for (x = 20; x < SPW - 20; x++) {
-            int k = (y0 + y) * SPW + x; volatile u32 *q = (volatile u32 *)(fb + (yoff + 72 + y0 + y) * pitch + (24 + x) * 4);
-            u32 v = go && x < 20 + w ? 0xffffb020 : line[y * SPW + x];
+        for (x = SPX; x < SPW - SPX; x++) {
+            int k = (y0 + y) * SPW + x; volatile u32 *q = (volatile u32 *)(fb + (yoff + SPY + y0 + y) * pitch + (24 + x) * 4);
+            u32 v = go && x < SPX + w ? 0xffffb020 : line[y * SPW + x];
             if (*q == spbuf[k]) *q = v;
             spbuf[k] = v;
         }
@@ -2977,7 +3134,7 @@ static void lens_overlay(u32 xres, u32 yoff, int menu, int gshown, u32 tick, int
     u32 v[6];
     int have = 0, k = 0, j, n;
     int fsx = (int)xres - 24 - OFW, fsy = (int)yoff + OFY,
-        esx = ((int)xres - OEW) / 2, esy = (int)yoff + NSY - OEH - 6, zsx = ((int)xres - OZW) / 2, zsy = (int)yoff + 16;
+        esx = ((int)xres - OEW) / 2, esy = (int)yoff + OEY, zsx = ((int)xres - OZW) / 2, zsy = (int)yoff + 16;
     if (quick) {
         if (!shown || !lens_gliding || menu_open(yoff)) return;
         ov_full = 0; ov_quick = 1;
@@ -3033,7 +3190,7 @@ static void lens_overlay(u32 xres, u32 yoff, int menu, int gshown, u32 tick, int
         ov_show(0, ozcur, ozsaved, OZW, OZH, zsx, zsy);
         shown = 0;
     }
-    have_last = have;
+    have_last = have; lens_up = shown;
     ov_full = full; ov_quick = 0;
     lens_gliding = shown && (gf.on || gz.on || ge.on || lens_fast(tick));
 }
@@ -3062,29 +3219,21 @@ static void fast_console(void)
 static void dot_daemon(u32 xres, u32 yoff, u32 gyres)
 {
     u32 tick = 0;
-    u32 bx0 = 24, by0 = yoff + 12;   /* PRESET MODE banner: top left */
+    u32 bx0 = 24, by0 = yoff + 16;   /* PRESET MODE banner: top left */
     int bshown = 0, gshown = 0;
     grid_build(xres, gyres);
-    u32 dx = xres - 24 - LW, dy = yoff + 8, x, y, i;
-    int shown = 0;
+    u32 x, y, i;
     fast_console();
-    for (i = 0; i < W * H; i++) drawn[i] = 0;
-    rrect(0, 0, LW, LH, 17, C_RIM);
-    rrect(2, 2, LW - 4, LH - 4, 15, C_GREEN);
-    rrect(18, 12, 10, 10, 5, 0xffffffff);               /* small white "live" dot */
-    stext(F_MED, "TRACKING ON", 134, 25, 0xffffffff, 2);
-    for (y = 0; y < LH; y++) for (x = 0; x < LW; x++) lblc[y * LW + x] = drawn[y * W + x];
     /* draw the banner once into the badge buffer, keep a copy */
     {
         static const char *const btxt[10] = { "PRESET MODE", "PATROL MODE", "PATTERN MODE", "SET PATTERN #", "RECORDING", "PLAYING", "PLAYING", "SET PATROL", "SCENE MODE", "PROFILES" };
         static const u32 bcol[10] = { C_PURPLE, C_TEAL, C_ORANGE, C_RED, C_RED, C_ORANGE, C_TEAL, C_TEAL, C_BLUE, C_BLUE };
         int k;
         for (k = 0; k < 10; k++) {
-            for (i = 0; i < W * H; i++) drawn[i] = 0;
-            rrect(0, 0, BW, BH, 20, C_RIM);
-            rrect(2, 2, BW - 4, BH - 4, 18, bcol[k]);
-            stext(F_MED, btxt[k], BW / 2, 28, bcol[k] == C_ORANGE ? 0xff1e1e1e : 0xffffffff, 2);
-            for (y = 0; y < BH; y++) for (x = 0; x < BW; x++) banc[k][y * BW + x] = drawn[y * W + x];
+            int tw = twidth(F_MED, btxt[k], 1) + 24;
+            ob_rbox(banc[k], BW, BH, 0, 0, tw + 16, BH, 12, PLATE);
+            ob_rbox(banc[k], BW, BH, 8, 8, tw, 36, 8, bcol[k] | 0xff000000);
+            ob_text(banc[k], BW, BH, F_MED, btxt[k], 8 + tw / 2, 35, bcol[k] == C_ORANGE ? 0xff1e1e1e : 0xffffffff);
         }
     }
     (void)xres;
@@ -3095,7 +3244,7 @@ static void dot_daemon(u32 xres, u32 yoff, u32 gyres)
         for (x = (int)xres - 24 - OFW; x < (int)xres - 24; x++) { volatile u32 *q = (volatile u32 *)(fb + (yoff + y) * pitch + x * 4); *q = 0; }
     for (y = 16; y < 16 + OZH; y++)
         for (x = ((int)xres - OZW) / 2; x < ((int)xres + OZW) / 2; x++) { volatile u32 *q = (volatile u32 *)(fb + (yoff + y) * pitch + x * 4); *q = 0; }
-    for (y = NSY - OEH - 6; y < NSY + 4; y++)
+    for (y = 566; y < NSY + 56 && y < gyres; y++)   /* also where other versions had it */
         for (x = ((int)xres - OEW) / 2 - 48; x < ((int)xres + OEW) / 2 + 48; x++) { volatile u32 *q = (volatile u32 *)(fb + (yoff + y) * pitch + x * 4); *q = 0; }
     {   /* scene list left by an earlier copy of this process (restarted while showing): clear its area,
          * but only over the live view (a menu screen is solid there and must stay) */
@@ -3105,8 +3254,11 @@ static void dot_daemon(u32 xres, u32 yoff, u32 gyres)
                 u32 v = *(volatile u32 *)(fb + (yoff + 130 + sy2 * 90) * pitch + (240 + sx2 * 160) * 4);
                 if ((v >> 24) >= 0xf0 && v != GRIDC) solid++;
             }
+        if (solid < 14)   /* name and corner panels left by an earlier copy */
+            for (y = NSY; y < NSY + NSH && y < gyres; y++)
+                for (x = 0; x < CPX + CPW && x < xres; x++) { volatile u32 *q = (volatile u32 *)(fb + (yoff + y) * pitch + x * 4); if (*q >> 24) *q = 0; }
         if (solid < 14)
-            for (y = 72; y < 72 + SPMAXH && y < gyres; y++)
+            for (y = 8; y < SPY + SPMAXH && y < gyres; y++)   /* from y 8: the mode label too */
                 for (x = 24; x < 24 + SPW && x < xres; x++) { volatile u32 *q = (volatile u32 *)(fb + (yoff + y) * pitch + x * 4); if (*q >> 24) *q = 0; }
     }
     watchdog_start();
@@ -3180,7 +3332,7 @@ static void dot_daemon(u32 xres, u32 yoff, u32 gyres)
         }
         {   /* the panel top left: profile list (hold MENU) or its messages, else the scene list in scene mode */
             static int spshown, sprend, splen, spkind; static u32 profat; static char spcache[1600], sptmp[1600];
-            u32 sx = 24, sy = yoff + 72;
+            u32 sx = 24, sy = yoff + SPY;
             int want, re = 0, kind = 0, n = -1;
             if (raw) { if (exists(PROF_MODE)) sys(SYS_unlink, (long)PROF_MODE, 0, 0, 0, 0, 0); }   /* a menu is open: its keys are the menu's */
             else if ((n = rd_text(PROF_MODE, sptmp, sizeof(sptmp))) > 0) kind = 2;
@@ -3252,39 +3404,22 @@ static void dot_daemon(u32 xres, u32 yoff, u32 gyres)
             char sip[16];
             want = !menu && cur_ip(sip) && fresh(sip, 6) && selected_is_on();
         }
-        if (want && (!shown || ov_full || fb_differs(lblc, LW, LH, (int)dx, (int)dy))) {
-            for (y = 0; y < LH; y++)
-                for (x = 0; x < LW; x++) {
-                    volatile u32 *q = (volatile u32 *)(fb + (dy + y) * pitch + (dx + x) * 4);
-                    i = y * LW + x;
-                    if (!lblc[i]) continue;
-                    if (*q != lblc[i]) { lsaved[i] = *q; *q = lblc[i]; }   /* first draw, or UI drew over it */
-                }
-            shown = 1;
-        } else if (!want && shown) {
-            for (y = 0; y < LH; y++)
-                for (x = 0; x < LW; x++) {
-                    volatile u32 *q = (volatile u32 *)(fb + (dy + y) * pitch + (dx + x) * 4);
-                    i = y * LW + x;
-                    if (lblc[i] && *q == lblc[i]) *q = lsaved[i];
-                }
-            shown = 0;
-        }
-        {   /* tracking chips, every camera (key re-read every 0.5 s; redrawn only when it changes) */
-            static char tkey[TRK_MAX * 3 + 1], nkey[TRK_MAX * 3 + 1];
-            static int tkshown, tkhave, tkfirst = 1;
+        {   /* tracking panel (key re-read every 0.5 s; redrawn only when it changes) */
+            static char tkey[TRK_MAX * 3 + 2], nkey[TRK_MAX * 3 + 2];
+            static int tkshown, tkhave, tkfirst = 1, tkon;
             static u32 tklast;
-            u32 tx = dx - 10 - TKW, ty = dy;
+            u32 tx = xres - 24 - TKW, ty = yoff + 16;
             int tw;
-            if (tkfirst && !menu)   /* a pill left by an overlay that was stopped: clear it (right 162 px = widest pill) */
-                for (y = 0; y < TKH; y++)
-                    for (x = TKW - 162; x < TKW; x++) {
-                        volatile u32 *q = (volatile u32 *)(fb + (ty + y) * pitch + (tx + x) * 4);
+            if (tkfirst && !menu)   /* a pill left by an overlay that was stopped: clear it (also the older, wider pair of pills: from x 848) */
+                for (y = 0; y < 60; y++)
+                    for (x = 0; x < 408; x++) {
+                        volatile u32 *q = (volatile u32 *)(fb + (yoff + 8 + y) * pitch + (xres - 432 + x) * 4);
                         if (*q && *q != GRIDC) *q = 0;
                     }
-            if (tkfirst || tick - tklast >= 5) {
-                tkfirst = 0; tklast = tick;
+            if (tkfirst || tick - tklast >= 5 || tkon != want) {
+                tkfirst = 0; tklast = tick; tkon = want;
                 trk_key(nkey);
+                if (want) { for (i = 0; nkey[i]; i++) { } nkey[i++] = 'T'; nkey[i] = 0; }
                 if (!streq(nkey, tkey)) {
                     if (tkshown) {   /* take the old chips away first: the new pill can be narrower */
                         for (y = 0; y < TKH; y++)
@@ -3321,8 +3456,8 @@ static void dot_daemon(u32 xres, u32 yoff, u32 gyres)
             }
         }
         {   /* camera name pill (bottom left): name / IP + Connecting / No connection */
-            static char cur[48], lastip[16]; static int nshown; static long swt;
-            char ip[16], nm[32], txt[48];
+            static char cur[96], lastip[16]; static int nshown; static long swt;
+            char ip[16], nm[32], txt[96];
             u32 bg = 0xe81c2430, fg = 0xffffffff;
             static int camno;
             int have = name_want(ip, nm, sizeof(nm)), k, j;
@@ -3340,8 +3475,13 @@ static void dot_daemon(u32 xres, u32 yoff, u32 gyres)
                 } else if (tick % 20 == 10) camno = cam_number(ip);   /* camera list edited on the web page */
                 txt[0] = (char)('0' + camno);
                 k = 1;
+#ifdef TEST_NOCON
+                swt = 0;
+                if (0) {
+#else
                 if (fresh(ip, 6)) {
-                    const char *n = nm[0] ? nm : ip, *t = "  -  Reconnecting video";
+#endif
+                    const char *n = nm[0] ? nm : ip, *t = "  -  Reconnecting";
                     for (j = 0; n[j]; j++) txt[k++] = n[j];
                     if (vid_shown) { for (j = 0; t[j] && k < (int)sizeof(txt) - 4; j++) txt[k++] = t[j]; fg = 0xffc8ced8; }
                 }
@@ -3350,6 +3490,7 @@ static void dot_daemon(u32 xres, u32 yoff, u32 gyres)
                     const char *n = nm[0] ? nm : ip, *t = connecting ? "  -  Connecting" : "  -  No connection";
                     for (j = 0; n[j]; j++) txt[k++] = n[j];
                     for (j = 0; t[j]; j++) txt[k++] = t[j];
+                    if (!connecting && nm[0]) { txt[k++] = ' '; txt[k++] = ' '; for (j = 0; ip[j]; j++) txt[k++] = ip[j]; }   /* the address helps to find the fault */
                     if (connecting) fg = 0xffc8ced8; else bg = C_RED;
                 }
                 txt[k] = 0;
@@ -3375,7 +3516,7 @@ static void dot_daemon(u32 xres, u32 yoff, u32 gyres)
                             if ((v >> 24) && v != GRIDC) { full = 1; break; }
                         }
                 }
-                if (!nshown) { for (k = 0; k < (int)sizeof(cur); k++) cur[k] = txt[k]; name_render(cur, bg, fg); }
+                if (!nshown) { for (k = 0; k < (int)sizeof(cur); k++) cur[k] = txt[k]; name_render(cur, bg == C_RED); }
                 if (full) pill_fix(yoff);   /* pill back, screen program's own text on that line hidden (kept) */
                 nshown = 1; pill_up = 1;
             } else if (nshown == 0 && !going) {   /* going: keep the program's old text hidden until the menu covers it */
@@ -3394,7 +3535,7 @@ static void dot_daemon(u32 xres, u32 yoff, u32 gyres)
             for (w = 0; w < 5; w++) {
                 msleep(20);
                 if (exists(MENU_GO) || mode_bits() != m0) break;
-                pill_guard(yoff); prof_bar(yoff);
+                pill_guard(yoff); prof_bar(yoff); corner_tick(yoff, menu);
                 if (!menu && lens_gliding) lens_overlay(xres, yoff, 0, gshown, tick, 1);
             }
         }
@@ -4204,6 +4345,15 @@ int cmain(int argc, char **argv)
         for (k = 0; t[k]; k++) note[k] = t[k];
         note[k] = 0;
         c_label = lab; c_big = notset == 2 ? "Did not move" : "Not set yet"; c_note = note;
+        if (CENTRED) {   /* "PATTERN 3 NOT SET", "To set it: SET PATTERN, then 3" */
+            static char head[24], how[40];
+            for (k = 0; lab[k]; k++) head[k] = lab[k];
+            for (t = " NOT SET"; *t; t++) head[k++] = *t;
+            head[k] = 0; k = 0;
+            for (t = callkind == 1 ? "To set it: SET PATROL, then " : "To set it: SET PATTERN, then "; *t; t++) how[k++] = *t;
+            utoa(presetnum == 10 ? 0 : (u32)presetnum, how + k);   /* the key: 0 means 10 */
+            c_big = head; c_note = how;
+        }
     }
     if (nocam) {
         static char big[4];
@@ -4269,7 +4419,7 @@ int cmain(int argc, char **argv)
     /* The newest badge wins: /tmp/ptzosd.next names it. A badge still showing hands the screen over, one still waiting
      * gives up (it only does its work). The badge is drawn in memory first, so it is ready when its turn comes. */
     ticket();
-    if (trkwarn && var[0] >= WMAX && var[1] >= HMAX) { W = WMAX; H = HMAX; }
+    if (CENTRED && var[0] >= WMAX && var[1] >= HMAX) { W = WMAX; H = HMAX; }
     paint(on, fail, 2);
     handed = 1;
     for (i = 0; i < 400; i++) {
@@ -4282,14 +4432,14 @@ int cmain(int argc, char **argv)
     fb = (unsigned char *)sys(SYS_mmap2, 0, (long)len, 3 /* RW */, 1 /* SHARED */, fd, 0);
     if ((unsigned long)fb > 0xfffff000UL) { out("mmap failed\n"); sys(SYS_unlink, (long)LOCK, 0, 0, 0, 0, 0); return 6; }
     bx = var[0] - W - 24;
-    by = var[5] + 48;   /* visible page, below the tracking dot */
-    if (trkwarn && W == WMAX) {   /* centred; beside the scene / profile list (x 24..524) while one is shown */
+    by = var[5] + 76;   /* visible page, below the tracking panel */
+    if (CENTRED && W == WMAX) {   /* centred; beside the scene / profile list (x 24..524) while one is shown */
         bx = (exists(mode_files[3]) || exists(PROF_MODE)) && var[0] >= 528 + WMAX ? 528 : (var[0] - WMAX) >> 1;
         by = var[5] + ((var[1] - HMAX) >> 1);
     }
 
     if (!handed) take_over();
-    if ((profwatch || trkwarn) && menu_open(var[5])) {   /* a menu is on the screen: MENU is the menu's */
+    if ((profwatch || CENTRED) && menu_open(var[5])) {   /* a menu is on the screen: MENU is the menu's */
         if (!handed) { if (taken) unpaint(); sys(SYS_unlink, (long)LOCK, 0, 0, 0, 0, 0); }
         return 0;
     }

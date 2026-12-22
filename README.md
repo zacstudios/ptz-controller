@@ -14,7 +14,7 @@ controller on a trusted network only.
 - Export your settings on the controller's own web page, and have the manufacturer's official v0.1.9 firmware file at hand: it is the way back if something goes wrong.
 - The controller restarts, so don't do this just before an event.
 - You need a Mac with Python 3, on the same network as the controller.
-- Download `ptz-controller-addons-v1.1.3.zip` from the [latest release](https://github.com/zacstudios/ptz-controller/releases/latest) and unzip it. If macOS blocks a `.command` file: System Settings > Privacy & Security > **Open Anyway**.
+- Download `ptz-controller-addons-v1.1.4.zip` from the [latest release](https://github.com/zacstudios/ptz-controller/releases/latest) and unzip it. If macOS blocks a `.command` file: System Settings > Privacy & Security > **Open Anyway**.
 
 **Way A: install from the Mac**
 1. Right-click **Check PTZ Controller.command** and choose **Open**.
@@ -687,15 +687,15 @@ The log line still shows the HTTP address (it names the camera); no fallback lin
   state over VISCA only (`81 09 7E 11 54 FF`, 0.4 s timeout each), keeps `/tmp/ptztrack.<ip>` for each
   (same 4 s rule after F1/F2), and writes `/tmp/ptztrackall`: `t <seconds>` then `<id> <ip> <1|0|->` per camera
   (`-` = no answer).
-- Screen: a dark "TRACK" pill at the top right, left of the TRACKING ON label, with one round chip (camera
-  number) for every camera: green = tracking on, grey = off, red = no answer for 6 s. It shows only while at
-  least one camera is tracking; all off = no pill. White ring = selected
-  camera. From 3 cameras the word TRACK is left out so the pill stays clear of the zoom display. Hidden on
-  menus and when the file is older than 8 s. Redrawn only when a state changes (`trk_key`/`trk_render`).
+- Screen (one panel since 2026-12-22, replaces the "TRACK" pill and the separate TRACKING ON label): a see-through
+  panel at the top right, same top (y 16) and height (52) as the zoom panel. The word TRACKING is on a green tag while
+  the camera on the screen is tracking. One tile per camera: green = tracking, plain grey number = off, red = no answer
+  for 6 s, white outline = the camera on the screen. All off = no panel. Hidden on menus and when the file is older
+  than 8 s. Redrawn only when a state changes (`trk_key`/`trk_render`). Pop-up badges start at y 76 to make room. Undo: `ptzosd.bak-trackpanel`.
 - Screen and web page prefer `/tmp/ptztrack.<ip>`, which F1/F2 write at once, so chips do not wait for the
   next poll. One lost reply keeps the last state (6 s) instead of showing "no answer".
 - Tested on both cameras: on and off, selected and not selected. Not tested on real hardware: the red
-  "no answer" chip, and 3 or more cameras.
+  "no answer" tile, and 3 or more cameras (drawn on the controller with a made-up list of 5: fits).
 - Web page: `status` (and `lite=1`) gives `"tracks":[{"id","ip","t":"on|off|none"}]`; the Live tab's All Cameras
   card lists every camera with its tracking state above the All On / All Off buttons.
 
@@ -769,6 +769,14 @@ The log line still shows the HTTP address (it names the camera); no fallback lin
 - Tests only: while /tmp/ptzlens.test exists the overlay does not poll the lens, so made-up readings can be written.
 - Undo: `ptzosd.bak-glide` (project folder and /mnt/mtd/oem/bin), then restart the overlay; web page `index.html.bak-nostart`.
 
+## Black and nearly black are invisible on this display (2026-12-22)
+- The framebuffer has a colour key of 0x0 (`cat /proc/umap/hifb0`: Colorkey Enable ON). It hides pure black and also nearly black:
+  on a test chart RGB 5,6,7 was hidden and 40,40,48 was shown. Alpha itself blends normally.
+- The lens backdrops were pure black, so they never showed. `ob_*` store colour x alpha, so a dark colour with low alpha falls into
+  the hidden range too. Now `PLATE` 0x99434350 for all three scales: 60 %, stored as 40,40,48.
+- /dev/fb0 captures look right even when the glass is not: when viewing one, treat RGB values all below 8 as transparent.
+- Undo: `ptzosd.bak-plate` (project folder and /mnt/mtd/oem/bin), then restart the overlay.
+
 ## "Tracking is on" message (2026-12-22)
 While the selected camera is tracking it ignores moves and presets. A large see-through panel in the centre
 (640x250, dark glass, amber edge and title) says "TRACKING IS ON / Manual controls and presets won't work / Press F2 to turn tracking
@@ -780,3 +788,49 @@ off" (3.5 s; not over an open menu; moved right, x 528, while the scene or profi
 - Scene: the badge note says "1 camera tracking" for cameras of the scene that are tracking.
 - Web page: goto answers "tracking":true, play is refused, scenego counts tracking cameras; the page shows a 5 s message.
 - The hook part (joystick, zoom, CALL HOME) needs a restart of the screen program.
+
+## Camera name panel (2026-12-22)
+- The camera name (bottom left) uses the same see-through panel as the lens scales: x 24, y 652..704 (height 52,
+  16 px from the bottom like the top row), camera number on a white tile, then the name. "Connecting" and
+  "Reconnecting" follow in grey, "No connection" on a red tag. A very long name is cut to fit (`name_render`).
+- The screen program's own ID / IP text stays hidden: the panel's pixels replace it, they do not lie over it.
+- The text buffer was 48 bytes, too small for a 31-letter name plus "No connection": now 64.
+- Undo: `ptzosd.bak-namepanel`.
+
+## One layout for everything on the live view (2026-12-22)
+- Margins 24 px left / right, 16 px top / bottom. Top row y 16..68: mode label, zoom, tracking. Pop-up badges
+  y 76..236. Focus y 264..644 and exposure y 592..644 end on the same line. Camera name y 652..704.
+- Keep the exposure and focus panels above y 650. The screen program writes and wipes its own ID / IP / prompt text on
+  the camera name's row; exposure on that row lost pieces for a moment at every camera change (tried, moved back).
+- Mode labels: colour tag on a see-through panel, as wide as the word. Scenes and Profiles lists: number tiles, row
+  height 44 (`SPR`), denser backing (`SPP`), green "In use" tag. 10 scenes or 8 profiles fit (`SPMAXH` 560;
+  the old 480 was too small for 8 profiles with a note).
+- Undo: `ptzosd.bak-layout`.
+
+## Button notifications in the panel style (2026-12-22)
+- Routine notifications: see-through panel (240x160, corner radius 12), the colour only on the title tag, white text.
+- Problems keep a solid colour over the whole notification: amber for "Did not move", "Not set yet", "No start
+  position"; red for "Not in the list", "No camera", "NOT SAVED". So a solid block always means a problem (`paint`).
+- Undo: `ptzosd.bak-notify`.
+
+## Speeds and typed numbers (bottom right), 2026-12-22
+
+- The screen program showed its own caption and number at the bottom right ("PT SPEED 5", "CAMERA 2", "ZOOM +" ...). The hook
+  (`ptzkeys.c`, "corner text") moves those two fields out of the window and writes what they say to `/tmp/ptzcorner`
+  (`<label>\t<number>`). They must stay alive: typed digits are inserted into the number field. Without ptzosd's banner process,
+  or with another language than English, the program's own text stays where it was.
+- ptzosd draws a panel there (`corner_tick`): SET PRESET n, CAMERA n (while typing, from the hook) and CALL HOME. Captions already
+  shown in another way (zoom, focus, iris, PREVIOUS / NEXT, numbers typed by M1/M2 and preset mode) are dropped.
+- Otherwise the panel shows PAN and ZOOM speed all the time, together with the lens scales (hold CLEAR hides both). The controller
+  starts at 4 and 4 and keeps the speeds until it is switched off, also when the camera changes; ptzosd keeps them in `/tmp/ptzspeeds`.
+- Speeds arrive from the panel as frames `FF 07 <1 pan, 2 zoom> <1 up, 2 down> 00 <sum>`.
+- Only pixels that change are written, so nothing flickers. The cleaner for old text on the camera name's line stops at x 864
+  (`TBX`), where this panel starts.
+- The ID / IP labels under the camera name also stand outside the window now: empty labels still wiped their strip at a camera switch
+  (checked: 30 captures during a switch, the camera name never blinks). The speed panel leaves and returns with the lens scales then.
+- SET PRESET stays open until ENTER or another function key, as in the original program; EXIT does not cancel it.
+- Focus panel: y 256 to 620 (was 264 to 644).
+- A pattern or patrol that is not set: large message in the centre, like the tracking message.
+- Undo: `.bak-corner` files (ptzosd in bin, libptzkeys-qt.so.5 in lib), then restart qt.
+- No connection: the camera name panel also shows the camera's IP on the red tag ("No connection  10.0.0.12"); otherwise the IP stays
+  hidden. Test build: `-DTEST_NOCON` pretends that no camera answers. Undo: `ptzosd.bak-ip`.

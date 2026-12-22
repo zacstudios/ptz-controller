@@ -52,7 +52,7 @@ kbd{font:600 13px/1 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-seri
 .chip{display:inline-block;margin-left:auto;color:inherit;background:color-mix(in srgb,currentColor 20%,transparent);font-size:11.5px;line-height:1;font-weight:600;letter-spacing:.3px;padding:6px 9px;border-radius:999px}
 
 .badges{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:14px}
-#badges img{aspect-ratio:8/3;object-fit:cover;object-position:100% 0}#badges figure:nth-child(2) img{object-position:0 0}#badges .wide{grid-column:1/-1}@media (min-width:640px),print{#badges .wide{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center}}#badges .badges{grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr))}
+#badges img{aspect-ratio:8/3;object-fit:cover;object-position:100% 0}#badges figure:nth-child(3) img{object-position:0 0}#badges .wide{grid-column:1/-1}@media (min-width:640px),print{#badges .wide{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center}}#badges .badges{grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr))}
 figure{margin:0;background:var(--card);border-radius:16px;overflow:hidden}
 figure img{width:100%}
 figcaption{font-size:15px;color:var(--sub);padding:12px 16px 14px}
@@ -92,21 +92,25 @@ footer{padding:26px 0 44px;color:var(--sub);font-size:13px}
     </div>
     <div class="hero">
     <div class="shot">
-      <img src="img/ctl-live.jpg" width="1280" height="720" alt="Controller screen showing the camera picture with the zoom bar at the top, focus scale at the right, exposure scale at the bottom, the camera name at the bottom left and a Pattern Mode banner at the top left">
-      <span class="pin" style="left:21.5%;top:4.5%">1</span>
-      <span class="pin" style="left:68%;top:6%">2</span>
-      <span class="pin" style="left:95%;top:26%">3</span>
-      <span class="pin" style="left:31.5%;top:84%">4</span>
-      <span class="pin" style="left:25%;top:94%">5</span>
-      <span class="pin" style="left:33%;top:58%">6</span>
+      <img src="img/ctl-live.jpg" width="1280" height="720" alt="Controller screen showing the camera picture with the zoom bar at the top, focus scale at the right, exposure scale at the bottom, pan and zoom speed at the bottom right, the camera name at the bottom left, tracking at the top right and a Pattern Mode label at the top left">
+      <span class="pin" style="left:23%;top:5.5%">1</span>
+      <span class="pin" style="left:68%;top:5.5%">2</span>
+      <span class="pin" style="left:77%;top:5.5%">3</span>
+      <span class="pin" style="left:89.5%;top:40%">4</span>
+      <span class="pin" style="left:32%;top:85.5%">5</span>
+      <span class="pin" style="left:23.5%;top:94%">6</span>
+      <span class="pin" style="left:66.5%;top:94%">7</span>
+      <span class="pin" style="left:33.3%;top:52%">8</span>
     </div>
     <ul class="legend">
-        <li><b>1</b>Mode banner: Preset, Patrol or Pattern mode</li>
-        <li><b>2</b>Zoom bar, W wide to T tele</li>
-        <li><b>3</b>Focus: AF (auto) or MF (manual) with value</li>
-        <li><b>4</b>Exposure, darker to brighter</li>
-        <li><b>5</b>Selected camera: number and name</li>
-        <li><b>6</b>Framing grid (hold the dot key)</li>
+        <li><b>1</b>Mode: Preset, Patrol, Pattern or Scene</li>
+        <li><b>2</b>Zoom, W wide to T tele</li>
+        <li><b>3</b>Which cameras are tracking (green)</li>
+        <li><b>4</b>Focus: AF (auto) or MF (manual) with value</li>
+        <li><b>5</b>Exposure, darker to brighter</li>
+        <li><b>6</b>Selected camera: number and name</li>
+        <li><b>7</b>Pan and zoom speed, 1 slow to 8 fast</li>
+        <li><b>8</b>Framing grid (hold the dot key)</li>
       </ul>
     </div>
   </div>
@@ -115,7 +119,7 @@ footer{padding:26px 0 44px;color:var(--sub);font-size:13px}
 <nav class="scroll" aria-label="Sections">
   <div class="wrap">
     <a href="#buttons">Buttons</a>
-    <a href="#badges">On-screen badges</a>
+    <a href="#badges">On the screen</a>
     <a href="#profiles">Profiles</a>
     <a href="#web">Web page</a>
     <a href="#tips">Good to know</a>
@@ -133,7 +137,7 @@ footer{padding:26px 0 44px;color:var(--sub);font-size:13px}
         <ul>
           <li><kbd>M1</kbd> Camera 1 (Stage Camera)</li>
           <li><kbd>M2</kbd> Camera 2 (Audience Camera)</li>
-          <li><kbd>CAM</kbd> number <kbd>ENTER</kbd> any camera in the list, e.g. a third one</li>
+          <li><kbd>CAM</kbd> number <kbd>ENTER</kbd> any camera in the list, e.g. a third one. The number shows at the bottom right while you type</li>
         </ul>
       </div>
       <div class="card">
@@ -141,8 +145,8 @@ footer{padding:26px 0 44px;color:var(--sub);font-size:13px}
         <ul>
           <li><kbd>F1</kbd> tracking on for the selected camera</li>
           <li><kbd>F2</kbd> tracking off for the selected camera</li>
-          <li><span class="hold">Hold</span> <kbd>F1</kbd> or <kbd>F2</kbd>: every camera at once (badge says ALL)</li>
-          <li>The TRACK label at the top shows which cameras are tracking</li>
+          <li><span class="hold">Hold</span> <kbd>F1</kbd> or <kbd>F2</kbd>: every camera at once (the notification says All)</li>
+          <li>The TRACKING panel at the top right shows which cameras are tracking</li>
           <li>While a camera tracks, its joystick, zoom and presets do not work. The screen tells you if you try</li>
         </ul>
       </div>
@@ -153,6 +157,7 @@ footer{padding:26px 0 44px;color:var(--sub);font-size:13px}
           <li>Then any number goes to that preset, no ENTER needed</li>
           <li><kbd>EXIT</kbd> or <kbd>CALL PRESET</kbd> again leaves the mode</li>
           <li><kbd>SET PRESET</kbd> number <kbd>ENTER</kbd> saves where the camera is now; a picture is taken for the web page</li>
+          <li>Changed your mind before ENTER? Change the pan or zoom speed one step: that closes SET PRESET. <kbd>EXIT</kbd> does not</li>
         </ul>
       </div>
       <div class="card">
@@ -188,6 +193,7 @@ footer{padding:26px 0 44px;color:var(--sub);font-size:13px}
           <li><kbd>ZOOM+</kbd> <kbd>ZOOM-</kbd> or twist the joystick</li>
           <li><kbd>FOCUS+</kbd> <kbd>FOCUS-</kbd> manual focus (MF); <kbd>AUTO FOCUS</kbd> back to AF</li>
           <li><kbd>IRIS+</kbd> <kbd>IRIS-</kbd> brighter or darker; <kbd>AUTO IRIS</kbd> back to auto exposure</li>
+          <li>Pan and zoom speed, 1 to 8, are always shown at the bottom right. Both start at 4 when the controller is switched on</li>
           <li>The joystick moves slower the more you zoom in, so tight shots stay steady</li>
         </ul>
       </div>
@@ -195,7 +201,7 @@ footer{padding:26px 0 44px;color:var(--sub);font-size:13px}
         <h3 style="--c1:#c9341f;--c2:#e8603f"><span class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3L5 14h6l-1 7 8-11h-6z"/></svg></span>Shortcuts</h3>
         <ul>
           <li><span class="hold">Hold</span> <kbd>.</kbd> 0.6 s: framing grid on or off (a tap still types a dot)</li>
-          <li><span class="hold">Hold</span> <kbd>CLEAR</kbd> 0.6 s: lens display on or off</li>
+          <li><span class="hold">Hold</span> <kbd>CLEAR</kbd> 0.6 s: lens display and speeds on or off</li>
           <li><span class="hold">Hold</span> <kbd>SET HOME</kbd> 1 s: saves the home position; a short press does nothing</li>
           <li><kbd>CALL HOME</kbd> sends the camera home</li>
           <li><span class="hold">Hold</span> <kbd>MENU</kbd> 0.7 s: <a href="#profiles">location profiles</a></li>
@@ -217,17 +223,21 @@ footer{padding:26px 0 44px;color:var(--sub);font-size:13px}
 <section id="badges">
   <div class="wrap">
     <h2>What the screen tells you</h2>
-    <p class="lead">Banners sit at the top left, badges at the top right, and the tracking message in the centre. They clear themselves when the job is done.</p>
+    <p class="lead">The mode is at the top left, notifications at the top right, and important messages in the centre. A notification is see-through with a coloured title when all is well, and solid colour when something needs you. They clear themselves.</p>
     <div class="badges">
       <figure class="wide"><img src="img/ctl-tracking-on.jpg" width="800" height="300" alt="Large message in the centre of the controller screen: Tracking is on. Manual controls and presets won't work. Press F2 to turn tracking off"><figcaption><b>Tracking is on.</b> You moved the joystick, zoomed, or called home, a preset, a patrol or a pattern while the selected camera was tracking. The camera ignores these until tracking is off: press <kbd>F2</kbd>, then try again. The message clears after 3.5 seconds. The web page shows a similar one.</figcaption></figure>
-      <figure><img src="img/ctl-preset-mode.jpg" width="1280" height="720" alt="Purple Preset Mode banner at the top left"><figcaption><b>Preset mode is on.</b> Number keys go straight to presets until you leave the mode.</figcaption></figure>
-      <figure><img src="img/badge-patrol.jpg" width="1280" height="300" alt="Teal Playing banner and a Patrol 1 badge reading Step 2 of 3"><figcaption><b>Patrol playing.</b> Which stop it is on, with a bar filling until the next one.</figcaption></figure>
-      <figure><img src="img/badge-pattern-start.jpg" width="1280" height="300" alt="Amber Playing banner and a Pattern 9 badge reading Starting"><figcaption><b>Pattern starting.</b> The camera first goes to the pattern's start point, then plays with a progress bar.</figcaption></figure>
-      <figure><img src="img/badge-pattern-done.jpg" width="1280" height="300" alt="Pattern 3 badge reading Finished"><figcaption><b>Pattern finished.</b> Says Finished, or Stopped if a key interrupted it.</figcaption></figure>
-      <figure><img src="img/badge-tracking.jpg" width="640" height="240" alt="Track label with a green 1 and a green 2, and a green Tracking On label at the top right"><figcaption><b>Tracking on.</b> The selected camera is tracking. Read from the camera itself, so it is right even if someone changed it elsewhere.</figcaption></figure>
-      <figure><img src="img/badge-track.jpg" width="640" height="240" alt="Track label with a grey 1 in a white ring and a green 2"><figcaption><b>TRACK: every camera.</b> Green is tracking, grey is off, red is no answer; the white ring is the selected camera. Here camera 2 is tracking while you work with camera 1. The label is hidden when no camera is tracking.</figcaption></figure>
-      <figure><img src="img/badge-reconnect.jpg" width="640" height="240" alt="Camera name label at the bottom left reading Stage Camera, Reconnecting video"><figcaption><b>Reconnecting video.</b> The camera answers but its picture has not come for about 10 seconds, so the controller selects it again by itself.</figcaption></figure>
-      <figure><img src="img/ctl-sethome.jpg" width="1280" height="720" alt="Amber Set Home badge reading Hold with a filling bar"><figcaption><b>Holding SET HOME.</b> Keep holding until the bar is full. Letting go early shows "Hold longer to set" and nothing changes.</figcaption></figure>
+      <figure class="wide"><img src="img/ctl-not-set.jpg" width="800" height="300" alt="Large message in the centre of the controller screen: Pattern 3 not set. There is nothing to play. To set it: Set Pattern, then 3"><figcaption><b>Not set.</b> You called a pattern or patrol that this camera does not have. The message says which keys make one. Each camera has its own.</figcaption></figure>
+      <figure><img src="img/ctl-preset-mode.jpg" width="1280" height="720" alt="Purple Preset Mode label at the top left"><figcaption><b>Preset mode is on.</b> Number keys go straight to presets until you leave the mode.</figcaption></figure>
+      <figure><img src="img/badge-patrol.jpg" width="640" height="260" alt="Patrol 1 notification reading Step 2 of 3 with a progress bar"><figcaption><b>Patrol playing.</b> Which stop it is on, with a bar filling until the next one.</figcaption></figure>
+      <figure><img src="img/badge-pattern-start.jpg" width="640" height="260" alt="Pattern 3 notification reading Starting"><figcaption><b>Pattern starting.</b> The camera first goes to the pattern's start point, then plays with a progress bar.</figcaption></figure>
+      <figure><img src="img/badge-pattern-done.jpg" width="640" height="260" alt="Pattern 3 notification reading Finished"><figcaption><b>Pattern finished.</b> Says Finished, or Stopped if a key interrupted it.</figcaption></figure>
+      <figure><img src="img/badge-tracking.jpg" width="640" height="260" alt="Tracking panel with the word Tracking on green, a green 1 with a white outline and a green 2"><figcaption><b>This camera is tracking.</b> The word TRACKING turns green. Read from the camera itself, so it is right even if someone changed it elsewhere.</figcaption></figure>
+      <figure><img src="img/badge-track.jpg" width="640" height="260" alt="Tracking panel with a plain 1 in a white outline and a green 2"><figcaption><b>Another camera is tracking.</b> Green number: tracking. Plain: off. Red: no answer. White outline: the selected camera. The panel is hidden when no camera is tracking.</figcaption></figure>
+      <figure><img src="img/badge-reconnect.jpg" width="640" height="240" alt="Camera name panel at the bottom left reading Stage Camera, Reconnecting"><figcaption><b>Reconnecting.</b> The camera answers but its picture has not come for about 10 seconds, so the controller selects it again by itself.</figcaption></figure>
+      <figure><img src="img/badge-noconnection.jpg" width="640" height="240" alt="Camera name panel reading Audience Camera with a red tag: No connection and an example address"><figcaption><b>No connection.</b> The camera does not answer. Its network address is shown to help find the fault: check its power and network cable.</figcaption></figure>
+      <figure><img src="img/badge-speed.jpg" width="640" height="240" alt="Panel at the bottom right: Pan 5 and Zoom 3, each with a small bar"><figcaption><b>Speeds.</b> How fast the joystick moves the camera and how fast it zooms, so you know before you touch it.</figcaption></figure>
+      <figure><img src="img/badge-typed.jpg" width="640" height="240" alt="Panel at the bottom right reading Set Preset 12"><figcaption><b>Typing a number.</b> SET PRESET and CAM show the number in the same corner until you press <kbd>ENTER</kbd>.</figcaption></figure>
+      <figure><img src="img/ctl-sethome.jpg" width="1280" height="720" alt="Set Home notification reading Hold with a filling bar"><figcaption><b>Holding SET HOME.</b> Keep holding until the bar is full. Letting go early shows "Hold longer to set" and nothing changes.</figcaption></figure>
     </div>
   </div>
 </section>
@@ -237,8 +247,8 @@ footer{padding:26px 0 44px;color:var(--sub);font-size:13px}
     <h2>Location profiles</h2>
     <p class="lead">Using the same cameras in more than one place? Save a profile for each, such as Church and Town Hall, and switch when you arrive. Up to 8 profiles.</p>
     <div class="badges">
-      <figure><img src="img/ctl-profiles.jpg" width="640" height="330" alt="Profiles list at the top left of the controller screen with Profile 1 and Profile 2, and an amber bar filling while a number is held"><figcaption><b>The list.</b> <span class="hold">Hold</span> <kbd>MENU</kbd> until the bar is full. It closes by itself after 30 seconds.</figcaption></figure>
-              <figure><img src="img/badge-profile-hold.jpg" width="640" height="330" alt="Blue Profiles badge reading Hold with a filling bar"><figcaption><b>Holding MENU.</b> Let go early and the normal menu opens instead.</figcaption></figure>
+      <figure><img src="img/ctl-profiles.jpg" width="640" height="330" alt="Profiles list at the top left of the controller screen with Church and Town Hall, and an amber bar filling while a number is held"><figcaption><b>The list.</b> <span class="hold">Hold</span> <kbd>MENU</kbd> until the bar is full. It closes by itself after 30 seconds.</figcaption></figure>
+              <figure><img src="img/badge-profile-hold.jpg" width="640" height="330" alt="Profiles notification reading Hold with a filling bar"><figcaption><b>Holding MENU.</b> Let go early and the normal menu opens instead.</figcaption></figure>
         <figure><img src="img/badge-profile-switch.jpg" width="640" height="330" alt="Question Switch to this profile, with Enter for controller only and Hold Enter to also set up cameras"><figcaption><b>Before switching</b> it lists the camera presets in the profile. An amber "Not learnt here" line names presets the controller has no copy of now.</figcaption></figure>
     </div>
     <div class="grid" style="margin-top:14px">
@@ -315,12 +325,12 @@ footer{padding:26px 0 44px;color:var(--sub);font-size:13px}
       <li><b>How to send.</b> Plain VISCA over UDP to port 1259 on the camera's address. No login.</li>
       <li><b>Tested on</b> the Stage Camera and the Audience Camera on 22 December 2026. Tracking switches in about a fifth of a second.</li>
       <li><b>Not these.</b> The other set found online, <code>81 0A 11 A3 …</code>, is accepted by these cameras but does nothing.</li>
-      <li><b>On the controller</b> the Tracking On label is read with the status command. If a camera does not answer VISCA, the controller uses the camera's web command instead.</li>
+      <li><b>On the controller</b> the TRACKING panel is read with the status command. If a camera does not answer VISCA, the controller uses the camera's web command instead.</li>
     </ul>
   </div>
 </section>
 
-<footer><div class="wrap">MGC Studio – PTZ Controller. Screenshots taken from the controller and the web page on 21 and 22 December 2026, with a drawn stage in place of the camera picture and example names; VISCA commands tested on 22 December 2026.</div></footer>
+<footer><div class="wrap">MGC Studio – PTZ Controller. Controller screens made with the controller's own drawing code over a drawn stage; web page screenshots from 21 and 22 December 2026. Names and addresses are examples; VISCA commands tested on 22 December 2026.</div></footer>
 
 <script>
 {
