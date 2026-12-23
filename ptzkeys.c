@@ -367,7 +367,7 @@ static void pat_finish(int keep)
         pat_add(s2); pat_add(s3);
         fd = open(PAT_TMP, O_WRONLY | O_CREAT | O_TRUNC, 0644);
         if (fd >= 0) {
-            write(fd, "PTZPAT1\n", 8);
+            write(fd, "PTZPAT2\n", 8);
             write(fd, pat_buf, (size_t)(pat_cnt * 10));
             close(fd);
             run_num("patsave", pat_n);
@@ -522,6 +522,8 @@ static int prl_key(int key, int digit)
 #define LIVE_FILE "/tmp/ptzlive"   /* made by ptzosd while the selected camera is live */
 static int speed_pct = 100;
 static unsigned int speed_t;
+static unsigned char js_dir, js_spd;   /* the last pan/tilt frame as the stick sent it (0 = let go) */
+static unsigned char tw_dir, tw_spd, zk_down;   /* the same for the zoom twist; the ZOOM key that is down (0 = none) */
 static unsigned char js_new;   /* replacement speed byte for the frame just completed */
 static void speed_load(void)
 {
@@ -537,6 +539,21 @@ static void speed_load(void)
     speed_pct = (v >= 10 && v <= 100) ? v : 100;
     /* live on the vision mixer: at most 60 % of that. Never while a pattern plays or is recorded, it would end elsewhere */
     if (pat_state != 2 && is_there(LIVE_FILE) && !is_there(PAT_PLAY)) speed_pct = (speed_pct * 154) >> 8;
+}
+/* The screen program (v0.1.9) compares the wrong values: in the same direction it ignores a frame whose pan speed equals
+ * the direction's number (left 2: speed 2, right 1: speed 1, diagonals 5-8) if the tilt speed is the same as before.
+ * The camera then kept its old, faster speed. Another tilt speed makes it take the frame: pan alone does not use it,
+ * on a diagonal it differs by one step. Patterns recorded before this fix play without it, as they were recorded
+ * (ptzosd makes PLAY_FIX for "PTZPAT2" files). */
+#define PLAY_FIX "/tmp/ptzplay.fix"
+static unsigned char jo_dir, jo_tilt;   /* direction and tilt speed the screen program has */
+static unsigned char js_out(unsigned char dir, unsigned char v)
+{
+    unsigned char p = v >> 4, t = v & 15;
+    if (dir && v && dir == jo_dir && p == dir && t == jo_tilt && (!is_there(PAT_PLAY) || is_there(PLAY_FIX)))
+        t = dir <= 2 ? (t ? 0 : 1) : t > 1 ? (unsigned char)(t - 1) : (unsigned char)(t + 1);
+    jo_dir = dir; jo_tilt = t;
+    return (unsigned char)((p << 4) | t);
 }
 static unsigned char scale_nib(unsigned char n)
 {
@@ -584,17 +601,21 @@ static int feed(unsigned char c)
             unsigned char key = win[2], state = win[3], tag = win[4];
             win_len = 0;
             if (win[1] != 0x01) {   /* joystick: FF 02 pan/tilt, FF 03 zoom */
+                if (win[1] == 0x02) { js_dir = win[3]; js_spd = win[4]; }
+                if (win[1] == 0x03) { tw_dir = win[3]; tw_spd = win[4]; }
                 if (win[3]) track_note();
                 if (win[3] && is_there("/tmp/ptzslowrun") && is_there(PAT_PLAY)) {   /* joystick ends a slow preset move */
                     unlink(PAT_PLAY);
                 }
                 if (pat_state == 2) pat_add(win);   /* recorded as moved; scaled again when played */
-                if (win[1] == 0x02 && win[4]) {
-                    speed_load();
-                    if (speed_pct < 100) {
-                        js_new = (unsigned char)((scale_nib(win[4] >> 4) << 4) | scale_nib(win[4] & 15));
-                        if (js_new != win[4]) return -2;
+                if (win[1] == 0x02) {
+                    js_new = win[4];
+                    if (win[4]) {
+                        speed_load();
+                        if (speed_pct < 100) js_new = (unsigned char)((scale_nib(win[4] >> 4) << 4) | scale_nib(win[4] & 15));
                     }
+                    js_new = js_out(win[3], js_new);
+                    if (js_new != win[4]) return -2;
                 }
                 return -1;
             }
@@ -634,6 +655,7 @@ static int feed(unsigned char c)
             if (pat_state == 2 && is_zoomfocus(key)) pat_add(win);   /* zoom/focus keys are part of a pattern */
             if (key == 0x07 || key == 0x08) {   /* ZOOM+/-: still the screen program's; flag the hold so ptzosd
                                                   * reads the lens fast and the zoom bar moves smoothly */
+                zk_down = state == 1 ? key : 0;
                 if (state == 1) { int hz = open("/tmp/ptzzoom.hold", O_WRONLY | O_CREAT, 0600); if (hz >= 0) close(hz); }
                 else if (state == 0) unlink("/tmp/ptzzoom.hold");
             }
@@ -826,9 +848,38 @@ static void debug_log(size_t count, const unsigned char *b, ssize_t got)
     log_line("RAW ", line);
 }
 
+/* A stick or zoom key held still sends no new frames, so a camera that goes live meanwhile would keep its speed.
+ * ptzosd then puts single bytes 0xFE into the panel's input (JS_AGAIN), some time apart. They are taken out here;
+ * one that came alone is replaced by one frame: the held pan/tilt (at the speed that applies now), the held zoom
+ * twist or the held ZOOM key, in turn. Nothing held: a frame with a wrong checksum, which the screen program ignores
+ * (0 bytes would look like the end of the input).
+ * Never more than one frame per read: the screen program handles 6 bytes per read and keeps the rest for the next
+ * one, so an extra frame would make every later one, also "stop", one step late. */
+#define JS_AGAIN 0xfe
+static void js_again(unsigned char *o)
+{
+    static int turn; int k, go = 0;
+    o[0] = 0xff; o[1] = 0x02; o[2] = 0x01; o[3] = o[4] = 0;
+    if (pat_state != 2 && !is_there(PAT_PLAY))
+        for (k = 0; k < 3 && !go; k++) {
+            turn = turn >= 2 ? 0 : turn + 1;
+            if (turn == 0 && js_dir && js_spd) {
+                unsigned char v = js_spd;
+                speed_t = ms_now() - 1000;   /* read the limit now */
+                speed_load();
+                if (speed_pct < 100) v = (unsigned char)((scale_nib(v >> 4) << 4) | scale_nib(v & 15));
+                o[1] = 0x02; o[2] = 0x01; o[3] = js_dir; o[4] = js_out(js_dir, v); go = 1;
+            } else if (turn == 1 && tw_dir) { o[1] = 0x03; o[2] = 0x01; o[3] = tw_dir; o[4] = tw_spd; go = 1; }
+            else if (turn == 2 && zk_down) { o[1] = 0x01; o[2] = zk_down; o[3] = 1; o[4] = 0; go = 1; }
+        }
+    o[5] = (unsigned char)(o[1] + o[2] + o[3] + o[4]);
+    if (!go) o[5] ^= 0xff;
+}
+
 ssize_t read(int fd, void *buf, size_t count)
 {
-    ssize_t got, i;
+    ssize_t got, i, m;
+    int again = 0;
 
     if (!real_read_fn)
         real_read_fn = (ssize_t (*)(int, void *, size_t))dlsym(RTLD_NEXT, "read");
@@ -840,7 +891,13 @@ ssize_t read(int fd, void *buf, size_t count)
         debug_log(count, (const unsigned char *)buf, got);
         unsigned char *b = (unsigned char *)buf;
         for (i = 0; i < got; i++) {
-            int key = feed(b[i]);
+            int key;
+            while (i < got && b[i] == JS_AGAIN && !(win_len == 5 && (unsigned char)(win[1] + win[2] + win[3] + win[4]) == JS_AGAIN)) {
+                for (m = i + 1; m < got; m++) b[m - 1] = b[m];
+                got--; again = 1;
+            }
+            if (i >= got) break;
+            key = feed(b[i]);
             if (key == -2) {   /* slower pan/tilt when zoomed in: new speed byte, new checksum */
                 if (i >= 5 && b[i - 5] == 0xff && b[i - 4] == 0x02) {
                     b[i - 1] = js_new;
@@ -853,6 +910,11 @@ ssize_t read(int fd, void *buf, size_t count)
              * program discards them (no factory Auto Iris on F1/F2). */
             if (key >= 0 && (key == 0x27 || key == 0x28 || (key & 0x100)))
                 b[i] ^= 0xff;
+        }
+        if (got == 0 && again) {   /* nothing else came with it */
+            if (count < 6) { b[0] = 0; return 1; }
+            js_again(b);
+            got = 6;
         }
     }
     return got;

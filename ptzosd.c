@@ -966,6 +966,7 @@ static int type_preset(int n, unsigned char callkey, unsigned char zerokey)
 #define PATROL_SET "/tmp/ptzpatrolset"   /* SET PATROL in progress (ptzkeys.c) */
 #define PAT_REC  "/tmp/ptzrec"
 #define PAT_PLAY "/tmp/ptzplay"
+#define PLAY_FIX "/tmp/ptzplay.fix"   /* "PTZPAT2": recorded with the button hook's fix for ignored speeds, so play it with the fix */
 #define PAT_TMP  "/tmp/ptzpat.rec"
 #define PAT_HOLD "/tmp/ptzhold.pat"   /* number key still down (ptzkeys.c) */
 #define PAT_LOOP "/tmp/ptzpatloop"    /* held long enough: keep looping */
@@ -1873,6 +1874,8 @@ static int pat_play(int n, const char *path)
     if (f < 0) return 3;
     sys(SYS_write, f, (long)pid, m, 0, 0, 0);
     sys(SYS_close, f, 0, 0, 0, 0, 0);
+    if (patbuf[6] == '2') { f = sys(SYS_open, (long)PLAY_FIX, 01 | 0100, 0644, 0, 0, 0); if (f >= 0) sys(SYS_close, f, 0, 0, 0, 0, 0); }
+    else sys(SYS_unlink, (long)PLAY_FIX, 0, 0, 0, 0, 0);
     sys(SYS_unlink, (long)PAT_PLAYT, 0, 0, 0, 0, 0);
     sys(SYS_rename, (long)PAT_PLAY ".new", (long)PAT_PLAY, 0, 0, 0, 0);
     tty = sys(SYS_open, (long)"/dev/ttyAMA2", 2 | 0400, 0, 0, 0, 0);
@@ -3635,6 +3638,8 @@ static void pill_guard(u32 yoff)
 #define SPEEDS "/tmp/ptzspeeds"   /* "<pan 1-8><zoom 1-8>". The controller starts at 4 and 4 and keeps the speeds until it
                                   * is switched off (also when only qt or this program restarts), like this file */
 static int live_now;         /* the selected camera is live and protected: the joystick is slower */
+static int js_nudge;         /* how many JS_AGAIN bytes to send (ptzkeys.c) */
+static int spd_zoom = 4;     /* the zoom speed set on the panel, 1-8 */
 static int lens_up;          /* the lens scales are on the screen */
 /* both speeds, always on together with the lens scales; act: 1 pan, 2 zoom is being changed (its word is white) */
 static void speeds_render(int pan, int zoom, int act, int slow)
@@ -3721,6 +3726,7 @@ static void corner_tick(u32 yoff, int hidden)   /* every 20 ms */
             if (f >= 0) { sys(SYS_write, f, (long)spd, 2, 0, 0, 0); sys(SYS_close, f, 0, 0, 0, 0, 0); }
         }
     }
+    spd_zoom = spd[1] - '0';
     if (!want[0] && lens_up) {
         want[0] = 1; want[1] = spd[0]; want[2] = spd[1]; want[3] = (char)('0' + speed); want[4] = (char)('0' + live_now); want[5] = 0;
     }
@@ -3740,6 +3746,40 @@ static void corner_tick(u32 yoff, int hidden)   /* every 20 ms */
         shown = 1;
     }
     ov_full = full; ov_quick = quick;
+}
+/* Live camera: zoom at about 60 % too. The controller program keeps one zoom speed (1-8) for the joystick twist and
+ * the ZOOM keys; the screen program sends it (command 56) when it is changed on the panel. While the selected camera
+ * is live, a lower one is sent here, and the panel's own again afterwards. Not while a pattern plays or is recorded.
+ * ZSLOW holds the lower speed in force, so a restart of this program knows it.
+ * Then the button hook is asked to repeat what is held (one byte every 100 ms, one held thing per byte). */
+#define ZSLOW "/tmp/ptzzslow"
+static int zoom_live(int z) { z = (z * 154 + 128) >> 8; return z < 1 ? 1 : z; }
+static void zoom_slow_tick(void)   /* every 20 ms */
+{
+    static int cur, own; static u32 due, nudged;
+    u32 now = now_ms(); int want; char b[8];
+    if (!cur) {
+        own = cur = spd_zoom;
+        due = nudged = now;   /* the clock is large: against 0 the differences below would be negative */
+        if (rd_text(ZSLOW, b, sizeof(b)) > 0 && b[0] >= '1' && b[0] <= '8') cur = b[0] - '0';
+    }
+    if (own != spd_zoom) { own = cur = spd_zoom; due = now + 150; }   /* changed on the panel: the screen program is sending it now */
+    want = live_now && !exists(PAT_PLAY) && !exists(PAT_REC) && !exists(PAT_ARM) ? zoom_live(own) : own;
+    if (want != cur && (int)(now - due) >= 0) {
+        unsigned char v[4] = { 0, 0, 0, 0 };
+        v[0] = (unsigned char)want;
+        srv_call(56, v, 4, v, 0);   /* no answer comes */
+        cur = want;
+        if (cur != own) { b[0] = (char)('0' + cur); b[1] = 0; wr_text(ZSLOW, b, "\n", 0); }
+        else sys(SYS_unlink, (long)ZSLOW, 0, 0, 0, 0, 0);
+        js_nudge = 4; nudged = now - 70;   /* the speed first, then the repeat */
+    }
+    if (js_nudge && (int)(now - nudged) >= 100) {
+        static const unsigned char again = 0xfe;
+        long tt = sys(SYS_open, (long)"/dev/ttyAMA2", 2 | 0400, 0, 0, 0, 0);
+        if (tt >= 0) { sys(SYS_ioctl, tt, TIOCSTI, (long)&again, 0, 0, 0); sys(SYS_close, tt, 0, 0, 0, 0, 0); }
+        js_nudge--; nudged = now;
+    }
 }
 /* a number or ENTER is held in the profile list: its dividing line grows into a filling amber bar (every 20 ms) */
 static void prof_bar(u32 yoff)
@@ -4012,6 +4052,7 @@ static void dot_daemon(u32 xres, u32 yoff, u32 gyres)
             if (l != flag) {
                 if (l) { long f = sys(SYS_open, (long)LIVEF, 01 | 0100, 0644, 0, 0, 0); if (f >= 0) sys(SYS_close, f, 0, 0, 0, 0, 0); }
                 else sys(SYS_unlink, (long)LIVEF, 0, 0, 0, 0, 0);
+                if (flag >= 0 || l) js_nudge = 4;   /* a stick held still sends nothing */
                 flag = l;
             }
             frame_tick(xres, gyres, yoff, tal == 'L' && !menu, ov_full);
@@ -4231,7 +4272,7 @@ static void dot_daemon(u32 xres, u32 yoff, u32 gyres)
             for (w = 0; w < 5; w++) {
                 msleep(20);
                 if (exists(MENU_GO) || mode_bits() != m0) break;
-                pill_guard(yoff); prof_bar(yoff); corner_tick(yoff, menu);
+                pill_guard(yoff); prof_bar(yoff); corner_tick(yoff, menu); zoom_slow_tick();
                 if (!menu && lens_gliding) lens_overlay(xres, yoff, 0, gshown, tick, 1);
             }
         }

@@ -14,7 +14,7 @@ controller on a trusted network only.
 - Export your settings on the controller's own web page, and have the manufacturer's official v0.1.9 firmware file at hand: it is the way back if something goes wrong.
 - The controller restarts, so don't do this just before an event.
 - You need a Mac with Python 3, on the same network as the controller.
-- Download `ptz-controller-addons-v1.1.7.zip` from the [latest release](https://github.com/zacstudios/ptz-controller/releases/latest) and unzip it. If macOS blocks a `.command` file: System Settings > Privacy & Security > **Open Anyway**.
+- Download `ptz-controller-addons-v1.1.8.zip` from the [latest release](https://github.com/zacstudios/ptz-controller/releases/latest) and unzip it. If macOS blocks a `.command` file: System Settings > Privacy & Security > **Open Anyway**.
 
 **Way A: install from the Mac**
 1. Right-click **Check PTZ Controller.command** and choose **Open**.
@@ -851,7 +851,18 @@ off" (3.5 s; not over an open menu; moved right, x 528, while the scene or profi
 - Live camera: preset, patrol, pattern, scene (any camera in it) and CALL HOME are held back until the same key comes again within 3 s
   (`live_gate`). CALL HOME is caught in the hook (`ptzkeys.c`) and typed by `ptzosd homelive`. The joystick runs at 60 % (`/tmp/ptzlive`),
   not while a pattern plays or is recorded.
-  Pan and tilt only, not zoom. An amber SLOW tag in the speed panel shows it (`speeds_render`; undo: `ptzosd.bak-slow`).
+  Zoom too: the controller program keeps one zoom speed (1-8) for the twist and the ZOOM keys (socket command 56 / 57, 4-byte value,
+  no answer). `zoom_slow_tick` sends about 60 % of the panel's value while the camera is live and the panel's own value afterwards
+  (`/tmp/ptzzslow` holds the lower one). Not while a pattern plays or is recorded.
+  A stick or ZOOM key held still sends no new frames, so after a change `ptzosd` puts single 0xFE bytes into the panel's input; the
+  hook replaces each by one held movement at the new speed (`js_again`), or by a frame the screen program ignores.
+  The hook never returns more than one frame per read: the screen program handles 6 bytes per read, so an extra one would make every
+  later frame, also "stop", one step late.
+- Ignored speeds (screen program v0.1.9): in the same direction it ignores a frame whose pan speed equals the direction's number (left 2,
+  right 1) if the tilt speed is unchanged. The hook changes the unused tilt speed so the frame counts (`js_out`). Patterns recorded
+  with this are `PTZPAT2` files; older `PTZPAT1` ones play without it, as they were recorded.
+- Undo of these three: `.bak-zoomlive` (pan only) or `.bak-steady` files, then restart qt.
+- An amber SLOW tag in the speed panel shows it (`speeds_render`; undo: `ptzosd.bak-slow`).
 - Web page: same tag; the server answers `"live":true` until the request comes with `&live=1`. "Live Protection" off
   (`/mnt/mtd/oem/etc/ptzlive.off`) keeps the tag and frame and holds nothing back.
 - Both settings are in the backup file and the restore point (`mixer`), not in location profiles.
