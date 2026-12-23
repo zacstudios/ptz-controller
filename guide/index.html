@@ -155,6 +155,7 @@ footer{padding:26px 0 44px;color:var(--sub);font-size:13px}
         <ul>
           <li><kbd>CALL PRESET</kbd> once: Preset mode stays on</li>
           <li>Then any number goes to that preset, no ENTER needed</li>
+          <li><span class="hold">Hold</span> the number 0.6 s: a slow, smooth move to that preset. Any key or the joystick stops it</li>
           <li><kbd>EXIT</kbd> or <kbd>CALL PRESET</kbd> again leaves the mode</li>
           <li><kbd>SET PRESET</kbd> number <kbd>ENTER</kbd> saves where the camera is now; a picture is taken for the web page</li>
           <li>Changed your mind before ENTER? Change the pan or zoom speed one step: that closes SET PRESET. <kbd>EXIT</kbd> does not</li>
@@ -231,8 +232,10 @@ footer{padding:26px 0 44px;color:var(--sub);font-size:13px}
       <figure><img src="img/ctl-onair.jpg" width="1280" height="720" alt="Controller screen with a red frame around the whole picture and a red Live tag next to Stage Camera"><figcaption><b>Red frame and LIVE.</b> The camera on this screen is on air right now.</figcaption></figure>
       <figure><img src="img/badge-preview.jpg" width="640" height="240" alt="Camera name panel reading Audience Camera with a green Preview tag"><figcaption><b>PREVIEW or STANDBY.</b> Green: next in line on the vision mixer. Grey: not in use. Both move freely.</figcaption></figure>
       <figure><img src="img/badge-notally.jpg" width="640" height="240" alt="Camera name panel reading Stage Camera with an amber No Tally tag"><figcaption><b>NO TALLY.</b> The vision mixer is off or does not answer, or this camera is not on it. Nothing is held back, so check yourself what is live.</figcaption></figure>
+      <figure><img src="img/badge-air.jpg" width="640" height="240" alt="Red On Air tag with the name Stage Camera, above the camera name panel reading Audience Camera, Standby"><figcaption><b>ON AIR.</b> What viewers see now, when it is not just the camera on this screen. Names come from the vision mixer, so slides or a phone show too.</figcaption></figure>
       <figure><img src="img/badge-slow.jpg" width="640" height="240" alt="Speed panel at the bottom right with an amber Slow tag in front of Pan 4 and Zoom 3"><figcaption><b>SLOW.</b> This camera is live, so the joystick pans and tilts at about 60% of the speed shown. Zoom is not slowed.</figcaption></figure>
       <figure><img src="img/ctl-preset-mode.jpg" width="1280" height="720" alt="Purple Preset Mode label at the top left"><figcaption><b>Preset mode is on.</b> Number keys go straight to presets until you leave the mode.</figcaption></figure>
+      <figure><img src="img/badge-slowmove.jpg" width="640" height="260" alt="Preset 3 notification reading Slow move 10 s with a progress bar"><figcaption><b>Slow preset move.</b> The bar fills until the camera is there, then it says Arrived. On long moves the zoom can finish first.</figcaption></figure>
       <figure><img src="img/badge-patrol.jpg" width="640" height="260" alt="Patrol 1 notification reading Step 2 of 3 with a progress bar"><figcaption><b>Patrol playing.</b> Which stop it is on, with a bar filling until the next one.</figcaption></figure>
       <figure><img src="img/badge-pattern-start.jpg" width="640" height="260" alt="Pattern 3 notification reading Starting"><figcaption><b>Pattern starting.</b> The camera first goes to the pattern's start point, then plays with a progress bar.</figcaption></figure>
       <figure><img src="img/badge-pattern-done.jpg" width="640" height="260" alt="Pattern 3 notification reading Finished"><figcaption><b>Pattern finished.</b> Says Finished, or Stopped if a key interrupted it.</figcaption></figure>
@@ -303,6 +306,7 @@ footer{padding:26px 0 44px;color:var(--sub);font-size:13px}
     <ul class="tips">
       <li><b>Reload after updates</b> The controller cannot tell phones to refresh, so pull down or reload the page after a change.</li>
       <li><b>Live protection</b> Works with an OSEE GoStream mixer that gets the cameras over NDI. On the web page, Live tab, tap Vision Mixer and enter its address. While a camera is live, presets, scenes, patrols, patterns and <kbd>CALL HOME</kbd> need a second press, and the joystick pans and tilts slower. The Live Protection switch turns that off; the tags and red frame stay.</li>
+      <li><b>Slow preset moves</b> Choose how long they take on the web page: Live tab, Slow Preset Move. 3, 5, 10 or 15 seconds, or Off. With Off, a preset starts as soon as you press its number.</li>
       <li><b>Patterns, patrols and presets are per camera</b> Pattern 1 on Stage Camera is a different recording from Pattern 1 on Audience Camera.</li>
       <li><b>Save a backup after changes</b> Settings, Backup. The downloaded file includes your profiles, Save on Controller does not. The file holds the camera passwords: keep it private.</li>
       <li><b>Clock</b> The controller sets its time from the internet after it starts. Without internet the log times are wrong, nothing else is affected.</li>
@@ -341,7 +345,7 @@ footer{padding:26px 0 44px;color:var(--sub);font-size:13px}
 <script>
 {
   const screens = [
-    ['web-live', 'Live', 'Pick a camera at the top and see its picture, refreshed several times a second (❚❚ pauses it). Tracking On and Off, Scenes that send every camera to its preset in one tap (each shows the preset pictures of its cameras), preset buttons with pictures, Quick Play for patrols and patterns, AF and AE, and the grid, lens display, vision mixer and slow-pan settings.'],
+    ['web-live', 'Live', 'Pick a camera at the top and see its picture, refreshed several times a second (❚❚ pauses it). Tracking On and Off, Scenes that send every camera to its preset in one tap (each shows the preset pictures of its cameras), preset buttons with pictures, Quick Play for patrols and patterns, AF and AE, and the grid, lens display, vision mixer, slow-pan and slow preset move settings.'],
     ['web-tracking', 'Live: All Cameras', 'Further down the Live tab: tracking on or off for every camera, checked every 2 seconds, with buttons to switch them all.'],
     ['web-moves_patrols', 'Moves: Patrols', 'Choose the camera at the top. Tap a patrol to edit its stops, how long to stay at each and how fast to glide there. ▶ plays it once or in a loop.'],
     ['web-moves_patterns', 'Moves: Patterns', 'The recorded patterns for that camera, with length and number of moves. Play or delete them here; record them on the controller.'],

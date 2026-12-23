@@ -264,7 +264,10 @@
     <div class="row tap chev" id="cc-sw"><span class="k">Vision Mixer<span class="sub">OSEE GoStream: shows which camera is live</span></span><span class="v" id="cc-swv">Not set</span></div>
     <div class="row" id="cc-lgrow" style="display:none"><span class="k">Live Protection<span class="sub">Asks before a live camera moves, slower joystick</span></span><label class="sw"><input type="checkbox" id="cc-lg"><span></span></label></div>
     <div class="row"><span class="k">Slower Pan When Zoomed<span class="sub" id="cc-zsub">Joystick eases off as you zoom in</span></span><label class="sw"><input type="checkbox" id="cc-zs"><span></span></label></div>
+    <div class="row"><span class="k">Slow Preset Move<span class="sub">Hold the number instead of tapping it</span></span>
+      <select class="in" id="cc-slow"><option value="0">Off</option><option value="3">3 seconds</option><option value="5">5 seconds</option><option value="10">10 seconds</option><option value="15">15 seconds</option></select><span class="chev"></span></div>
   </div>
+  <div class="foot">Slow move: on the controller press <b>CALL PRESET</b>, then hold the number. Any key or the joystick stops it. On long moves the zoom can finish first.</div>
   <div class="foot">On the controller: hold <b>.</b> for the grid, hold <b>CLEAR</b> for the lens display.</div>
 
   <h2>All Cameras</h2>
@@ -929,6 +932,7 @@ $('cc-af').onclick = () => simple('focusauto', 'Auto focus on');
 $('cc-ai').onclick = () => simple('irisauto', 'Auto exposure on');
 $('cc-grid').onchange = e => simple('grid&on=' + (e.target.checked ? 1 : 0), 'Framing grid ' + (e.target.checked ? 'on' : 'off'));
 $('cc-zs').onchange = e => simple('zoomspeed&on=' + (e.target.checked ? 1 : 0), 'Slower pan when zoomed ' + (e.target.checked ? 'on' : 'off'));
+$('cc-slow').onchange = e => { const v = +e.target.value; e.target.blur(); simple('slowmove&s=' + v, v ? 'Slow preset move: ' + v + ' seconds' : 'Slow preset move off'); };
 $('cc-lens').onchange = e => simple('lensdisp&on=' + (e.target.checked ? 1 : 0), 'Lens display ' + (e.target.checked ? 'on' : 'off'));
 $('cc-lg').onchange = e => simple('liveguard&on=' + (e.target.checked ? 1 : 0), 'Live protection ' + (e.target.checked ? 'on' : 'off'));
 $('cc-sw').onclick = () => {
@@ -945,6 +949,7 @@ function ccStatus(s) {
   $('cc-cam').textContent = c ? '· ' + camName(c) : '';
   if (document.activeElement !== $('cc-grid')) $('cc-grid').checked = !!s.grid;
   if (document.activeElement !== $('cc-lens')) $('cc-lens').checked = s.lensdisp !== false;
+  if (document.activeElement !== $('cc-slow') && s.slowmove !== undefined) $('cc-slow').value = String(s.slowmove);
   if (document.activeElement !== $('cc-zs')) $('cc-zs').checked = s.zoomspeed !== false;
   $('cc-zsub').textContent = s.zoomspeed !== false ? 'Joystick now at ' + s.speedpct + '% speed (eases off as you zoom in)' : 'Joystick always at full speed';
   /* playing: "P t0 total i cnt" (patrol) or "S" (pattern going to its start) or pattern "t0 total" */

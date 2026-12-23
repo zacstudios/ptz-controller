@@ -129,6 +129,7 @@ static void run_request(int turn_on, int all)
 /* When the UI starts, launch the tracking-dot helper (it exits if one already runs). */
 __attribute__((constructor)) static void start_dot(void)
 {
+    { int i; for (i = 1; i <= 4; i++) unlink(mode_file[i]); }   /* no mode is on after a restart: no old label */
     pid_t first = fork();
     if (first == 0) {
         if (fork() == 0) {
@@ -314,6 +315,7 @@ static unsigned long ms_now(void)
     gettimeofday(tv, 0);
     return (unsigned long)tv[0] * 1000UL + (unsigned long)(((unsigned long long)(unsigned long)tv[1] * 4294968ULL) >> 32);
 }
+static void slow_by(const char *c) { int fd = open("/tmp/ptzslowby", O_WRONLY | O_CREAT | O_TRUNC, 0644); if (fd >= 0) { write(fd, c, 1); close(fd); } }
 static void touch(const char *p) { int fd = open(p, O_WRONLY | O_CREAT, 0644); if (fd >= 0) close(fd); }
 static void run_num(const char *cmd, int n)   /* ptzosd <cmd> <n>, in the background */
 {
@@ -583,6 +585,9 @@ static int feed(unsigned char c)
             win_len = 0;
             if (win[1] != 0x01) {   /* joystick: FF 02 pan/tilt, FF 03 zoom */
                 if (win[3]) track_note();
+                if (win[3] && is_there("/tmp/ptzslowrun") && is_there(PAT_PLAY)) {   /* joystick ends a slow preset move */
+                    unlink(PAT_PLAY);
+                }
                 if (pat_state == 2) pat_add(win);   /* recorded as moved; scaled again when played */
                 if (win[1] == 0x02 && win[4]) {
                     speed_load();
@@ -667,6 +672,7 @@ static int feed(unsigned char c)
                 load_map();
                 digit = key_digit(key);
                 if (digit == 0) digit = 10;   /* 0 key = preset 10 */
+                if (key == 0x1a && is_there(PAT_PLAY) && !is_there(LIVE_FILE)) slow_by("m");   /* CALL HOME takes over */
                 unlink(PAT_PLAY);   /* any key stops a playing pattern */
                 if (!pat_state && !prl_state && is_there(PROF_MODE)) {   /* the profile list is open */
                     if (digit > 0 || key == 0x26 || key == 0x03 || key == 0x1e) {
@@ -729,7 +735,7 @@ static int feed(unsigned char c)
                     }
                 }
                 if (call_mode && digit > 0) {
-                    if (call_mode == 2 || call_mode == 3) touch(PAT_HOLD);   /* patrol/pattern: still held at 0.8 s -> loop */
+                    if (call_mode != 4) touch(PAT_HOLD);   /* still held: patrol/pattern loop (0.8 s), preset slow move (0.6 s) */
                     recall_number(digit);   /* at once, on the press */
                     key_down[key] = 1; blocked[key] = 1;
                     return key | 0x100;

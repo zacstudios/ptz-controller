@@ -1168,7 +1168,8 @@ static int onvif_absmove(const char *ip, u32 port, const char *key, const char *
         body[k++] = c;
     }
     if (f != 3) return -1;
-    if (speed) {   /* how fast to get there (0..1); the camera honours it on AbsoluteMove, not on GotoPreset */
+    if (!speed) speed = "1";   /* without one the camera takes the speed of the move before, which may have been a slow one */
+    {   /* how fast to get there (0..1); the camera honours it on AbsoluteMove, not on GotoPreset */
         const char *sp[] = { "<tptz:Speed><tt:PanTilt x=\"", "\" y=\"", "\"/><tt:Zoom x=\"", "\"/></tptz:Speed>" };
         for (f = 0; f < 4; f++) {
             for (j = 0; sp[f][j]; j++) body[k++] = sp[f][j];
@@ -1179,6 +1180,9 @@ static int onvif_absmove(const char *ip, u32 port, const char *key, const char *
     body[k] = 0;
     return http_post(ip, port, "/onvif/PTZ", "application/soap+xml; charset=utf-8", body, rep, sizeof(rep)) > 0 ? 0 : -1;
 }
+/* stop an AbsoluteMove: the camera ignores ONVIF Stop, VISCA stop and the joystick until it has arrived, but a new move to
+ * where it is now ends it at once (and puts the remembered speed back to full) */
+static void cam_halt(const char *ip, u32 port) { char here[96]; if (!onvif_pos(ip, port, here, sizeof(here))) onvif_absmove(ip, port, here, 0); }
 /* real tracking state: the camera's own web page reads /data/track.conf with param.cgi?get_path (POST,
  * no login) and shows common.track="1" as on. Returns 1 on, 0 off, -1 no answer / not this kind of camera. */
 /* VISCA tracking status (81 09 7E 11 54 FF -> 90 50 02 FF on / 03 off): 1 on, 0 off, -1 no answer */
@@ -1384,7 +1388,10 @@ static void wr_text(const char *p, const char *a, const char *b, const char *c);
 static u32 uptime_s(void);
 static u32 now_ms(void);
 static u32 parse_u(const char *s, int n);
-struct tly { int pgm[9], pvw[9], win[4]; char ip[SW_IN][16]; u32 got; };
+/* sources whose name in the mixer ("shortName", as its multiview shows it) is asked for the ON AIR tag */
+#define SN_N 15
+static const unsigned short sn_src[SN_N] = { 0, 1, 2, 3, 4, 4001, 4002, 4003, 4004, 3010, 3020, 5001, 1000, 2001, 2002 };
+struct tly { int pgm[9], pvw[9], win[4]; char ip[SW_IN][16], nm[SW_IN][32], sn[SN_N][12]; u32 got; };
 static int tly_has(const int *l, int v) { int i; for (i = 0; i < 9 && l[i] >= 0; i++) if (l[i] == v) return 1; return 0; }
 static int tly_on(const struct tly *t, const int *l, int src)
 {
@@ -1436,10 +1443,14 @@ static void tly_msg(struct tly *t, const char *m, int len)
         int *l = id[1] == 'g' ? t->pgm : t->pvw;
         for (k = 0; k <= nn; k++) l[k] = num[k];
         t->got |= id[1] == 'g' ? 1 : 2;
+    } else if (streq(id, "shortName") && nn >= 1) {
+        for (i = 0; i < SN_N; i++) if (sn_src[i] == num[0]) { for (k = 0; k < 11 && str[0][k]; k++) t->sn[i][k] = str[0][k] >= 32 && str[0][k] < 127 ? str[0][k] : ' '; t->sn[i][k] = 0; }
     } else if (streq(id, "multiSourceWindowSource") && nn >= 2 && num[0] < 4) t->win[num[0]] = num[1];
     else if (streq(id, "ndiSource") && nn >= 1 && num[0] < SW_IN) {
         for (k = 0; k < 15 && (str[1][k] == '.' || (str[1][k] >= '0' && str[1][k] <= '9')); k++) t->ip[num[0]][k] = str[1][k];
         t->ip[num[0]][k] = 0;
+        for (k = 0; k < 31 && str[0][k] && !(str[0][k] == ' ' && str[0][k + 1] == '('); k++) t->nm[num[0]][k] = str[0][k];   /* "NAME (type, ...)" */
+        t->nm[num[0]][k] = 0;
         t->got |= 4u << num[0];
     }
 }
@@ -1466,11 +1477,65 @@ static int tly_pack(unsigned char *b, const char *id, int idx)   /* {"id":"..","
     const char *a[4]; int k = 5, i, j; u32 c = 0xffff;
     a[0] = "{\"id\":\""; a[1] = id; a[2] = "\",\"type\":\"get\""; a[3] = idx >= 0 ? ",\"value\":[" : "}";
     for (i = 0; i < 4; i++) for (j = 0; a[i][j]; j++) b[k++] = (unsigned char)a[i][j];
-    if (idx >= 0) { b[k++] = (unsigned char)('0' + idx); b[k++] = ']'; b[k++] = '}'; }
+    if (idx >= 0) { k += utoa((u32)idx, (char *)b + k); b[k++] = ']'; b[k++] = '}'; }
     b[0] = 0xeb; b[1] = 0xa6; b[2] = 0; b[3] = (unsigned char)((k - 3) & 255); b[4] = (unsigned char)((k - 3) >> 8);
     for (i = 0; i < k; i++) { c ^= b[i]; for (j = 0; j < 8; j++) c = c & 1 ? (c >> 1) ^ 0xa001 : c >> 1; }
     b[k++] = (unsigned char)(c & 255); b[k++] = (unsigned char)(c >> 8);
     return k;
+}
+/* what is on air, for the ON AIR tag. AIRF: line 1 = address of the PTZ camera that is on air alone, else "-";
+ * line 2 = the words. Empty = nothing to show. */
+#define AIRF "/tmp/ptzair"
+static int air_add(char *b, int k, const char *a) { while (*a && k < 40) b[k++] = *a++; b[k] = 0; return k; }
+static int air_src(const struct tly *t, int v, char *b, int k)   /* name of source v */
+{
+    char p[40], nm[40]; int i;
+    if (v > 4000 && v <= 4000 + SW_IN) {
+        if (t->ip[v - 4001][0]) {
+            name_path(t->ip[v - 4001], p);
+            if (rd_text(p, nm, 32) > 0) { for (i = 0; nm[i] && nm[i] != '\n'; i++) ; nm[i] = 0; return air_add(b, k, nm); }
+        }
+    }
+    for (i = 0; i < SN_N; i++) if (sn_src[i] == v && t->sn[i][0]) return air_add(b, k, t->sn[i]);   /* named by the user in the mixer */
+    if (v > 4000 && v <= 4000 + SW_IN) {
+        if (t->nm[v - 4001][0]) return air_add(b, k, t->nm[v - 4001]);
+        k = air_add(b, k, "NDI "); v -= 4000;
+    } else if (v >= 1 && v < 100) k = air_add(b, k, "Input ");
+    else if (v == 5001) return air_add(b, k, "Multi-source");
+    else if (v == 3010 || v == 3020) { k = air_add(b, k, "Player "); v = v == 3010 ? 1 : 2; }
+    else if (v == 2001 || v == 2002) { k = air_add(b, k, "Color "); v -= 2000; }
+    else if (v == 1000) return air_add(b, k, "Color bars");
+    else if (v == 0) return air_add(b, k, "Black");
+    else k = air_add(b, k, "Source ");
+    k += utoa((u32)v, b + k); b[k] = 0;
+    return k;
+}
+static int air_short(char *w, int m)   /* two names: "Stage + Audience" */
+{
+    static const char c[] = " Camera"; int i;
+    if (m <= 7) return m;
+    for (i = 0; i < 7; i++) if (w[m - 7 + i] != c[i]) return m;
+    w[m - 7] = 0; return m - 7;
+}
+static void air_text(const struct tly *t, char *b)
+{
+    int i, n = 0, k = 0, s[9], over = 0;
+    b[0] = 0;
+    for (i = 0; i < 9 && t->pgm[i] >= 0; i++) if (t->pgm[i] < 3000 || t->pgm[i] >= 4000) over = 1;
+    for (i = 0; i < 9 && t->pgm[i] >= 0; i++) {
+        int v = t->pgm[i];
+        if (v == 5001) { s[0] = v; n = 1; break; }              /* its windows are listed too */
+        if (v == 3011 || v == 3021 || (over && v >= 3000 && v < 4000)) continue;   /* graphics laid over the picture */
+        s[n++] = v;
+    }
+    if (!n) return;
+    if (n == 1 && s[0] > 4000 && s[0] <= 4000 + SW_IN && t->ip[s[0] - 4001][0]) { for (i = 0; t->ip[s[0] - 4001][i]; i++) b[k++] = t->ip[s[0] - 4001][i]; }
+    else b[k++] = '-';
+    b[k++] = '\n';
+    { char w[64]; int m = air_src(t, s[0], w, 0);
+      if (n > 1) { m = air_short(w, m); m = air_add(w, m, " + "); m = air_short(w, air_src(t, s[1], w, m)); }
+      if (n > 2) m = air_add(w, m, " ...");
+      for (i = 0; i < m; i++) b[k++] = w[i]; b[k] = 0; }
 }
 static int tly_ask(long fd, const char *id, int idx)
 {
@@ -1565,7 +1630,7 @@ static int tally_run(const char *outf, u32 secs)
                 if (!streq(c2, conf)) break;                    /* another address was set, or none */
                 r = tly_ask(fd, "pgmTally", -1) | tly_ask(fd, "pvwTally", -1);
                 for (i = 0; i < 4; i++) r |= tly_ask(fd, "multiSourceWindowSource", i);
-                if (!slots || ms - slots >= 10000) { slots = ms; for (i = 0; i < SW_IN; i++) r |= tly_ask(fd, "ndiSource", i); }
+                if (!slots || ms - slots >= 10000) { slots = ms; for (i = 0; i < SW_IN; i++) r |= tly_ask(fd, "ndiSource", i); for (i = 0; i < SN_N; i++) r |= tly_ask(fd, "shortName", sn_src[i]); }
                 if (r) break;
             }
             r = sys(SYS_read, fd, (long)b + n, sizeof(b) - n, 0, 0, 0);
@@ -1585,6 +1650,7 @@ static int tally_run(const char *outf, u32 secs)
                 if (!secs && !streq(ip, conf)) { wr_text(SWCONF, ip, "\n", 0); for (i = 0; (conf[i] = ip[i]); i++) ; logres("SWITCHER found at a new address\n"); }
             }
             tly_text(&t, now);
+            { static int lp[9]; int ch = 0; for (i = 0; i < 9; i++) { if (lp[i] != t.pgm[i]) ch = 1; lp[i] = t.pgm[i]; if (t.pgm[i] < 0) break; } if (ch) wrote = ms - 1000; }
             if (!streq(now, last) || ms - wrote >= 1000) {
                 char up[14]; int k = 0;
                 line[k++] = 't'; line[k++] = ' '; up[utoa(uptime_s(), up)] = 0;
@@ -1595,6 +1661,7 @@ static int tally_run(const char *outf, u32 secs)
                 for (i = 0; now[i]; i++) last[i] = now[i]; last[i] = 0;
                 { long f = sys(SYS_open, (long)TALLYF "~", 01 | 0100 | 01000, 0644, 0, 0, 0);   /* aside, then rename */
                   if (f >= 0) { sys(SYS_write, f, (long)line, k, 0, 0, 0); sys(SYS_close, f, 0, 0, 0, 0, 0); sys(SYS_rename, (long)TALLYF "~", (long)outf, 0, 0, 0, 0); } }
+                if (!secs) { char at[90]; air_text(&t, at); wr_text(AIRF, at, 0, 0); }
                 wrote = ms;
             }
         }
@@ -1982,7 +2049,7 @@ static void play_end(int n, int kind, int finished)   /* exec the Finished / Sto
     char *aa[6], *env[2], num[4];
     num[0] = (char)('0' + (n >= 10 ? 1 : n)); num[1] = n >= 10 ? '0' : 0; num[2] = 0;
     aa[0] = (char *)"ptzosd"; aa[1] = (char *)"patend"; aa[2] = num; aa[3] = (char *)(finished ? "done" : "stop");
-    aa[4] = (char *)(kind == 1 ? "patrol" : "pattern"); aa[5] = 0;
+    aa[4] = (char *)(kind == 1 ? "patrol" : kind == 2 ? "pattern" : "preset"); aa[5] = 0;
     env[0] = (char *)"PATH=/bin:/sbin:/usr/bin:/usr/sbin"; env[1] = 0;
     sys(SYS_execve, (long)"/mnt/mtd/oem/bin/ptzosd", (long)aa, (long)env, 0, 0, 0);
 }
@@ -2130,6 +2197,158 @@ static int prepos_read(int p, char *key, int max)   /* 1 = known */
     key[r] = 0;
     return 1;
 }
+/* ---- slow move to a preset (number key held in preset mode) ----
+ * Pan and tilt: one ONVIF AbsoluteMove at a chosen speed (far smoother than many small steps); the camera has only a few
+ * speeds, so each axis runs at the two nearest ones, the faster first. It ignores the zoom speed there, so the zoom runs
+ * with VISCA "zoom at speed 0..7" and ends with "zoom to position". The slowest zoom crosses the whole range in 12 s and the
+ * slowest tilt is quick too: on long moves they arrive first. Speeds measured on the VX630A, per second:
+ * pan and tilt in 1/100000 of the ONVIF range, zoom in VISCA units (16384 = full tele). */
+#define SLOWCONF "/mnt/mtd/oem/etc/ptzslow"   /* seconds; 0 = off */
+#define SLOWRUN "/tmp/ptzslowrun"             /* exists while one runs (with PAT_PLAY, so any key stops it) */
+#define SLOWBY "/tmp/ptzslowby"               /* from the hook: 'm' = CALL HOME took over */
+#define PRE_MS 600
+static const u32 pan_v[18] = { 630, 930, 1330, 1800, 2490, 3400, 4500, 5880, 7300, 9100, 10900, 13000, 15400, 17600, 20300, 23400, 26800, 29000 };
+static const u32 tilt_v[10] = { 4100, 4860, 6350, 8430, 11300, 16000, 22000, 28300, 34000, 42000 };
+static const u32 zoom_v[8] = { 1334, 1417, 1840, 2205, 2638, 3139, 3991, 4402 };
+static int newer(void);
+static u32 slow_secs(void)
+{
+    char b[8]; u32 s;
+    if (rd_text(SLOWCONF, b, sizeof(b)) < 1) return 10;
+    s = parse_u(b, 2);
+    return s > 30 ? 30 : s;
+}
+struct axis { u32 k1, k2, sw; };   /* speed k1 until sw ms, then k2 */
+static struct axis axis_plan(u32 d, u32 ms, const u32 *v, u32 n)
+{
+    struct axis a; u32 run = ms - 400, want = udiv(d * 1000, run), k = 0, hi;   /* 0.4 s: until it is up to speed */
+    while (k + 1 < n && v[k + 1] <= want) k++;
+    a.k1 = a.k2 = k; a.sw = 0;
+    if (want <= v[0] || k + 1 >= n) return a;
+    hi = udiv(d * 1000 - v[k] * run, v[k + 1] - v[k]);
+    if (hi < 600) return a;
+    a.k1 = k + 1;
+    if (hi + 800 > run) a.k2 = k + 1; else a.sw = hi + 400;
+    return a;
+}
+static int pt_move(const char *ip, u32 port, const char *key, u32 ps, u32 ts)   /* ps, ts: speed in 1/1000 */
+{
+    static char body[1300], rep[2000]; char num[2][8]; const char *part[7]; int i, j, k = 0, c = 0, st[2], en[2];
+    for (i = 0; key[i] && c < 2; i++) if (key[i] == ',') { en[c++] = i; }
+    if (c < 2) return -1;
+    st[0] = 0; st[1] = en[0] + 1;
+    for (i = 0; i < 2; i++) { u32 v = 1000 + (i ? ts : ps); char t[8]; if (v > 1999) v = 1999; utoa(v, t); num[i][0] = '0'; num[i][1] = '.'; num[i][2] = t[1]; num[i][3] = t[2]; num[i][4] = t[3]; num[i][5] = 0; }
+    part[0] = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><s:Envelope xmlns:s=\"http://www.w3.org/2003/05/soap-envelope\" "
+        "xmlns:tptz=\"http://www.onvif.org/ver20/ptz/wsdl\" xmlns:tt=\"http://www.onvif.org/ver10/schema\"><s:Body>"
+        "<tptz:AbsoluteMove><tptz:ProfileToken>mainStream_Profile_Token</tptz:ProfileToken><tptz:Position><tt:PanTilt x=\"";
+    part[1] = "\" y=\""; part[2] = "\"/></tptz:Position><tptz:Speed><tt:PanTilt x=\""; part[3] = num[0]; part[4] = "\" y=\""; part[5] = num[1];
+    part[6] = "\"/></tptz:Speed></tptz:AbsoluteMove></s:Body></s:Envelope>";
+    for (i = 0; i < 7; i++) {
+        for (j = 0; part[i][j]; j++) body[k++] = part[i][j];
+        if (i < 2) for (j = st[i]; j < en[i] && j < st[i] + 24; j++) {
+            char ch = key[j]; if (!((ch >= '0' && ch <= '9') || ch == '.' || ch == '-' || ch == 'e' || ch == 'E' || ch == '+')) return -1;
+            body[k++] = ch;
+        }
+    }
+    body[k] = 0;
+    return http_post(ip, port, "/onvif/PTZ", "application/soap+xml; charset=utf-8", body, rep, sizeof(rep)) > 0 ? 0 : -1;
+}
+static long vs_open(const char *ip)
+{
+    struct { unsigned short fam, port; u32 addr; char z[8]; } sa;
+    long fd, tv[2]; long long a = ipv4(ip); int k;
+    if (a < 0 || (fd = sys(SYS_socket, 2, 2, 0, 0, 0, 0)) < 0) return -1;
+    tv[0] = 0; tv[1] = 60000;
+    sys(SYS_setsockopt, fd, 1, 20 /* SO_RCVTIMEO */, (long)tv, sizeof(tv), 0);
+    for (k = 0; k < 8; k++) sa.z[k] = 0;
+    sa.fam = 2; sa.port = (unsigned short)(((1259 & 255) << 8) | (1259 >> 8));
+    sa.addr = (u32)(((a >> 24) & 255) | (((a >> 16) & 255) << 8) | (((a >> 8) & 255) << 16) | ((a & 255) << 24));
+    if (sys(SYS_connect, fd, (long)&sa, sizeof(sa), 0, 0, 0) < 0) { sys(SYS_close, fd, 0, 0, 0, 0, 0); return -1; }
+    return fd;
+}
+static int vs_ask(long fd, const unsigned char *q, int len, u32 *val)   /* only an answer of len bytes counts (not an ack) */
+{
+    unsigned char r[24]; long n; int i, k;
+    sys(SYS_write, fd, (long)q, 5, 0, 0, 0);
+    for (k = 0; k < 5; k++) {
+        n = sys(SYS_read, fd, (long)r, sizeof(r), 0, 0, 0);
+        if (n < 0) return -1;
+        if (n != len || r[1] != 0x50) continue;
+        for (*val = 0, i = 2; i < n - 1; i++) *val = *val * 16 + (r[i] & 15);   /* pan+tilt: 32 bits */
+        return 0;
+    }
+    return -1;
+}
+static void vs_zoom(long fd, int v) { unsigned char c[6] = { 0x81, 1, 4, 7, 0, 0xff }; c[4] = (unsigned char)v; sys(SYS_write, fd, (long)c, 6, 0, 0, 0); }
+static void vs_zoomto(long fd, u32 z)
+{
+    unsigned char c[9] = { 0x81, 1, 4, 0x47, 0, 0, 0, 0, 0xff }; int i;
+    for (i = 0; i < 4; i++) c[4 + i] = (unsigned char)((z >> (12 - 4 * i)) & 15);
+    sys(SYS_write, fd, (long)c, 9, 0, 0, 0);
+}
+static int slow_play(int n, const char *key, u32 ms)   /* key = the preset's noted position */
+{
+    static const unsigned char qz[5] = { 0x81, 9, 4, 0x47, 0xff }, qp[5] = { 0x81, 9, 6, 0x12, 0xff };
+    char cip[16], now[96], pid[12]; const char *a = key, *b = now; u32 port, z = 0, zt, d[3], t0, still = 0, lastp = 0, p, asked = 0;
+    struct axis ax[2]; long f, vs; int i, m, zdir = 0, zk = 0, zout = 0, part = 0, finished = 0, replaced = 0;
+    if (!cam_onvif(cip, &port) || onvif_pos(cip, port, now, sizeof(now)) || (vs = vs_open(cip)) < 0) return 2;
+    for (i = 0; i < 3; i++) { int x = dec5(&a), y = dec5(&b), e = x - y; d[i] = (u32)(e < 0 ? -e : e); if (i == 2) { if (x < 0) x = 0; z = ((u32)x * 10737) >> 16; } }
+    if (!vs_ask(vs, qz, 7, &zt)) { zdir = z > zt + 40 ? 1 : zt > z + 40 ? -1 : 0; d[2] = zdir > 0 ? z - zt : zdir < 0 ? zt - z : 0; }
+    else { zdir = 0; if (d[2] > 300) { sys(SYS_close, vs, 0, 0, 0, 0, 0); return 2; } }   /* cannot steer the zoom: caller recalls normally */
+    m = (int)mypid_s(pid);
+    f = sys(SYS_open, (long)PAT_PLAY ".new", 01 | 0100 | 01000, 0644, 0, 0, 0);
+    if (f < 0) { sys(SYS_close, vs, 0, 0, 0, 0, 0); return 3; }
+    sys(SYS_write, f, (long)pid, m, 0, 0, 0); sys(SYS_close, f, 0, 0, 0, 0, 0);
+    sys(SYS_unlink, (long)PAT_PLAYT, 0, 0, 0, 0, 0); sys(SYS_unlink, (long)SLOWBY, 0, 0, 0, 0, 0);
+    wr_text(SLOWRUN, pid, 0, 0);
+    sys(SYS_rename, (long)PAT_PLAY ".new", (long)PAT_PLAY, 0, 0, 0, 0);
+    ax[0] = axis_plan(d[0], ms, pan_v, 18); ax[1] = axis_plan(d[1], ms, tilt_v, 10);
+#define PS(x) (((x) * 1000 + 300) / 24)
+#define TS(x) (((x) * 1000 + 300) / 20)
+    while (zk < 7 && udiv(d[2] * 1000, zoom_v[zk]) + 200 > ms) zk++;
+    t0 = now_ms();
+    { char pl[32]; int k = 0; pl[k++] = 'P'; pl[k++] = ' '; k += utoa(t0, pl + k); pl[k++] = ' '; k += utoa(ms, pl + k); pl[k++] = '\n'; pl[k] = 0; prog_write(pl); }
+    if (d[0] > 150 || d[1] > 150) { if (pt_move(cip, port, key, PS(ax[0].k1), TS(ax[1].k1))) finished = -1; }
+    if (zdir && !finished) { vs_zoom(vs, (zdir > 0 ? 0x20 : 0x30) | zk); zout = 1; }
+    still = now_ms();
+    while (!finished) {
+        u32 el = now_ms() - t0, q;
+        if (!still_mine()) break;
+        if (zout && !vs_ask(vs, qz, 7, &q)) {   /* the last bit: exactly to the position */
+            int left = zdir > 0 ? (int)(z - q) : (int)(q - z);
+            if (left <= (int)(zoom_v[zk] >> 3)) { vs_zoomto(vs, z); zout = 0; }
+        }
+        if (part < 3 && ((!(part & 1) && ax[0].sw && el >= ax[0].sw) || (!(part & 2) && ax[1].sw && el >= ax[1].sw))) {
+            if (ax[0].sw && el >= ax[0].sw) part |= 1;
+            if (ax[1].sw && el >= ax[1].sw) part |= 2;
+            if (!still_mine()) break;
+            pt_move(cip, port, key, PS(part & 1 ? ax[0].k2 : ax[0].k1), TS(part & 2 ? ax[1].k2 : ax[1].k1));
+        }
+        if (now_ms() - asked >= 200) {
+            asked = now_ms();
+            if (vs_ask(vs, qp, 11, &p) || p != lastp) { lastp = p; still = asked; }   /* no answer is not "standing still" */
+            if (!zout && el > 1500 && asked - still >= 700) { finished = 1; break; }
+        }
+        if (el > ms + (ms >> 1) + 6000) { finished = 1; break; }
+        msleep(20);
+    }
+    if (finished < 1) {   /* stopped: hold still, unless CALL HOME moves it now */
+        char by[4]; by[0] = 0; rd_text(SLOWBY, by, sizeof(by));
+        if (by[0] != 'm') { vs_zoom(vs, 0); cam_halt(cip, port); }
+    } else onvif_absmove(cip, port, key, 0);   /* already there: exact, and the camera forgets the slow speed */
+    sys(SYS_close, vs, 0, 0, 0, 0, 0);
+    if (still_mine()) { sys(SYS_unlink, (long)PAT_PROG, 0, 0, 0, 0, 0); sys(SYS_unlink, (long)PAT_PLAY, 0, 0, 0, 0, 0); }
+    else { msleep(300); replaced = exists(PAT_PLAY); }
+    { char r[12]; if (rd_text(SLOWRUN, r, sizeof(r)) > 0 && streq(r, pid)) sys(SYS_unlink, (long)SLOWRUN, 0, 0, 0, 0, 0); }
+    { char tx[12]; tx[utoa(now_ms() - t0, tx)] = 0; logres("    slow move took ms "); logres(tx); logres("\n"); }
+    if (!replaced && (finished == 1 || !newer())) play_end(n, 0, finished == 1);   /* another badge is up: no "Stopped" over it */
+    return 0;
+}
+static void slow_halt(void)   /* before another way of moving the camera takes over */
+{
+    if (!exists(SLOWRUN)) return;
+    sys(SYS_unlink, (long)PAT_PLAY, 0, 0, 0, 0, 0); msleep(350);
+}
 static const char *move_speed[6] = { 0, "0.05", "0.1", "0.2", "0.4", "0.7" };   /* very slow .. fast */
 static int patrol_play(int n, const char *path)
 {
@@ -2150,6 +2369,7 @@ static int patrol_play(int n, const char *path)
     sys(SYS_close, f, 0, 0, 0, 0, 0);
     f = sys(SYS_open, (long)PAT_PLAYT, 01 | 0100, 0644, 0, 0, 0);
     if (f >= 0) sys(SYS_close, f, 0, 0, 0, 0, 0);
+    sys(SYS_unlink, (long)SLOWBY, 0, 0, 0, 0, 0);
     sys(SYS_rename, (long)PAT_PLAY ".new", (long)PAT_PLAY, 0, 0, 0, 0);
     while (still_mine()) {
         for (i = 0; i < cnt; i++) {
@@ -2161,7 +2381,11 @@ static int patrol_play(int n, const char *path)
                 int glide = speeds[i] && prepos_read(steps[i], key, sizeof(key)) && onvif_absmove(cip, cport, key, move_speed[speeds[i]]) == 0;
                 if (!glide) type_key_num(0x02, steps[i]);
                 int travelled = 0;
-                if (!wait_arrive_m(cip, cport, glide ? 120000 : 15000, &travelled)) break;   /* travel: until it stops */
+                if (!wait_arrive_m(cip, cport, glide ? 120000 : 15000, &travelled)) {   /* travel: until it stops */
+                    char by[4]; by[0] = 0; rd_text(SLOWBY, by, sizeof(by));
+                    if (glide && by[0] != 'm') cam_halt(cip, cport);
+                    break;
+                }
                 if (!glide && travelled) prepos_learn(steps[i], cip, cport);   /* exact position, for slow moves; only
                                                          * after a real trip (a lost key press must not teach the wrong spot) */
             }
@@ -2480,6 +2704,7 @@ static void name_text(int fi, const char *t, int x, int yb, u32 c, int track)
 /* camera name panel, same style, height (52) and margins as the zoom and tracking panels.
  * key[0] = camera number '1'..'9' (else no tile), then the name, then maybe "  -  " and a state
  * ("Connecting", "Reconnecting": grey; warn: "No connection" on a red tag). */
+static int fb_differs(const u32 *want, int bw, int bh, int sx, int sy);
 static int name_tag;   /* tally: L P S U, 0 = none */
 static void name_render(const char *key, int warn)
 {
@@ -2519,6 +2744,65 @@ static void name_render(const char *key, int warn)
         if (warn) ob_rbox(nbuf, NSW, NSH, x, 10, sw, 36, 8, 0xffa83030);
         name_text(F_SML, st, x + (warn ? 9 : 4), 35, warn ? 0xffffffff : 0xffcdd2d9, 0);
     }
+}
+/* ON AIR tag above the camera name: what the vision mixer sends out, unless that is just the camera on this screen */
+#define AIW 408     /* ends left of the exposure panel (x 440) */
+#define AIH 44
+#define AIY 600
+static u32 aibuf[AIW * AIH], aisaved[AIW * AIH];
+static void name_text_b(u32 *b, int bw, int bh, int fi, const char *t, int x, int yb, u32 c, int track)
+{
+    while (*t) {
+        char p[40]; int k = 0, w;
+        while (t[k] && k < 39) { p[k] = t[k]; p[k + 1] = 0; k++; if (twidth(fi, p, track) > 190) break; }
+        w = twidth(fi, p, track);
+        ob_textt(b, bw, bh, fi, p, x + w / 2, yb, c, track);
+        x += w + track; t += k;
+    }
+}
+static void air_render(const char *what)
+{
+    char nm[48]; int k = 0, i, w, tg = twidth(F_SML, "ON AIR", 1) + 16;
+    while (what[k] && k < 44) { nm[k] = what[k]; k++; }
+    nm[k] = 0;
+    while ((w = twidth(F_SML, nm, 0)) > AIW - tg - 32 && k > 4) { nm[--k] = 0; nm[k - 1] = nm[k - 2] = nm[k - 3] = '.'; }
+    for (i = 0; i < AIW * AIH; i++) aibuf[i] = 0;
+    ob_rbox(aibuf, AIW, AIH, 0, 0, tg + w + 30, AIH, 11, PLATE);
+    ob_rbox(aibuf, AIW, AIH, 7, 7, tg, AIH - 14, 7, 0xffd62f2f);
+    name_text_b(aibuf, AIW, AIH, F_SML, "ON AIR", 15, 29, 0xffffffff, 1);
+    name_text_b(aibuf, AIW, AIH, F_SML, nm, tg + 17, 29, 0xffffffff, 0);
+}
+/* words for the tag; 0 = no tag */
+static int air_want(const char *sel, char *what, int max)
+{
+    char b[90], c[SW_IN * 20 + 16]; int i, k = 0;
+    if (!exists(SWCONF) || !tally_read(c, sizeof(c)) || rd_text(AIRF, b, sizeof(b)) < 3) return 0;
+    for (i = 0; b[i] && b[i] != '\n'; i++) ;
+    if (!b[i]) return 0;
+    b[i] = 0;
+    if (streq(b, sel)) return 0;               /* only the selected camera: its name already says LIVE */
+    for (i++; b[i] && b[i] != '\n' && k < max - 1; i++) what[k++] = b[i];
+    what[k] = 0;
+    return k > 0;
+}
+static void air_tick(u32 yoff, int show, const char *what, int full)
+{
+    static int shown; static char cur_t[64]; u32 x, y, i;
+    if (shown && (!show || !streq(what, cur_t))) {
+        for (i = 0, y = 0; y < AIH; y++) for (x = 0; x < AIW; x++, i++) {
+            volatile u32 *q = (volatile u32 *)(fb + (yoff + AIY + y) * pitch + (24 + x) * 4);
+            if (aibuf[i] && *q == aibuf[i]) *q = aisaved[i] == GRIDC && !exists(GRID) ? 0 : aisaved[i];
+        }
+        shown = 0;
+    }
+    if (!show) return;
+    if (!shown) { for (i = 0; what[i] && i < 63; i++) cur_t[i] = what[i]; cur_t[i] = 0; air_render(cur_t); }
+    if (!shown || full || fb_differs(aibuf, AIW, AIH, 24, (int)(yoff + AIY)))
+        for (i = 0, y = 0; y < AIH; y++) for (x = 0; x < AIW; x++, i++) {
+            volatile u32 *q = (volatile u32 *)(fb + (yoff + AIY + y) * pitch + (24 + x) * 4);
+            if (aibuf[i] && *q != aibuf[i]) { aisaved[i] = *q; *q = aibuf[i]; }
+        }
+    shown = 1;
 }
 /* ---- tracking panel (top right, above the pop-up badges) ----
  * One see-through panel in the style of the lens scales: the word TRACKING (on a green tag while the camera on the screen
@@ -3642,7 +3926,7 @@ static void dot_daemon(u32 xres, u32 yoff, u32 gyres)
                 if ((v >> 24) >= 0xf0 && v != GRIDC) solid++;
             }
         if (solid < 14)   /* name and corner panels left by an earlier copy */
-            for (y = NSY; y < NSY + NSH && y < gyres; y++)
+            for (y = AIY; y < NSY + NSH && y < gyres; y++)
                 for (x = 0; x < CPX + CPW && x < xres; x++) { volatile u32 *q = (volatile u32 *)(fb + (yoff + y) * pitch + x * 4); if (*q >> 24) *q = 0; }
         if (solid < 14)
             for (y = 8; y < SPY + SPMAXH && y < gyres; y++)   /* from y 8: the mode label too */
@@ -3695,7 +3979,7 @@ static void dot_daemon(u32 xres, u32 yoff, u32 gyres)
         }
         {
             int bk = exists(PAT_REC) ? 5 : exists(PAT_ARM) ? 4 : exists(PATROL_SET) ? 8 :
-                     exists(PAT_PLAY) ? (exists(PAT_PLAYT) ? 7 : 6) :
+                     exists(PAT_PLAY) && !exists(SLOWRUN) ? (exists(PAT_PLAYT) ? 7 : 6) :
                      exists(mode_files[3]) ? 9 : exists(mode_files[0]) ? 1 : exists(mode_files[1]) ? 2 : exists(mode_files[2]) ? 3 : 0;
             if (exists(PROF_MODE)) bk = 10;
             if (menu) bk = 0;   /* no mode banner over a menu screen */
@@ -3731,6 +4015,11 @@ static void dot_daemon(u32 xres, u32 yoff, u32 gyres)
                 flag = l;
             }
             frame_tick(xres, gyres, yoff, tal == 'L' && !menu, ov_full);
+            {   /* hidden while the tall scene / profile list is there */
+                static char aw[64]; static int a;
+                if (tick % 2 == 0 || menu) a = air_want(tal ? sip : "", aw, sizeof(aw));
+                air_tick(yoff, a && !menu && !exists(mode_files[3]) && !exists(PROF_MODE) && !exists(PROF_MSG), aw, ov_full);
+            }
         }
         {   /* the panel top left: profile list (hold MENU) or its messages, else the scene list in scene mode */
             static int spshown, sprend, splen, spkind; static u32 profat; static char spcache[1600], sptmp[1600];
@@ -4190,6 +4479,7 @@ static void take_over(void)
 int cmain(int argc, char **argv)
 {
     u32 var[40], fix[17];
+    int prewatch = 0; static char prekey[96];
     int fd, i, on, fail = 0, pid = 0, done = 1, holdwatch = 0, patwatch = 0, homewatch = 0, profwatch = 0;
     long playpid = 0;
     int playseen = 0;
@@ -4369,6 +4659,7 @@ int cmain(int argc, char **argv)
         int n = (int)parse_u(argv[2], 2), len = 0, cnt = 0, p0, trk = 0;
         long f;
         if (n < 1 || n > 12) return 2;
+        slow_halt();
         f = sys(SYS_open, (long)SCENES, 0, 0, 0, 0, 0);
         if (f >= 0) { len = (int)sys(SYS_read, f, (long)buf, sizeof(buf) - 1, 0, 0, 0); sys(SYS_close, f, 0, 0, 0, 0, 0); }
         if (len < 0) len = 0;
@@ -4490,8 +4781,10 @@ int cmain(int argc, char **argv)
             notset = callkind && !own && cur_ip(cipx) > 0;   /* a camera is selected and has none with this number */
             if (own && callkind == 2 && !pat_has_sta(n)) { nosta = 1; logres(" (no start position)"); }
             logres(notset ? " is not set\n" : own ? " (recorded)\n" : trkwarn ? " (tracking is on)\n" : "\n");
-            c = notset ? 0x7fffffff : sys(SYS_fork, 0, 0, 0, 0, 0, 0);   /* not set: nothing to play */
-            if (c > 0 && !notset) playpid = c;
+            /* preset mode, number key: tap = normal, held = slow move; decided below while the badge shows */
+            if (!callkind && !trkwarn && argc <= 5 && exists(PAT_HOLD) && slow_secs() && prepos_read(n, prekey, sizeof(prekey))) prewatch = 1;
+            c = notset || prewatch ? 0x7fffffff : sys(SYS_fork, 0, 0, 0, 0, 0, 0);   /* not set: nothing to play */
+            if (c > 0 && !notset && !prewatch) playpid = c;
             if (c == 0) {
                 if (own) { sys(SYS_setsid, 0, 0, 0, 0, 0, 0); sys(SYS_exit, callkind == 1 ? patrol_play(n, pp) : pat_play(n, pp), 0, 0, 0, 0, 0); }
                 {
@@ -4523,10 +4816,10 @@ int cmain(int argc, char **argv)
     if (streq(argv[1], "patend") && argc > 3) {   /* pattern / patrol playback ended: done | stop [patrol] */
         int n = (int)parse_u(argv[2], 2);
         if (n < 1 || n > 10) return 2;
-        callkind = argc > 4 && streq(argv[4], "patrol") ? 1 : 2;
+        callkind = argc > 4 && streq(argv[4], "patrol") ? 1 : argc > 4 && streq(argv[4], "preset") ? 0 : 2;
         logres(kind_label[callkind]); logres(" "); logres(argv[2]); logres(argv[3][0] == 'd' ? " finished\n" : " stopped\n");
         presetnum = n; camnum = 0;
-        badge_note = argv[3][0] == 'd' ? "Finished" : "Stopped";
+        badge_note = argv[3][0] == 'd' ? (callkind ? "Finished" : "Arrived") : "Stopped";
         ms = 2000;
     }
     if (streq(argv[1], "focusfar") || streq(argv[1], "focusnear") || streq(argv[1], "focusauto")) {
@@ -4641,6 +4934,7 @@ int cmain(int argc, char **argv)
     if (streq(argv[1], "goto") && argc > 2) {   /* web page: CALL PRESET n on the selected camera */
         int n = (int)parse_u(argv[2], 3);
         if (n < 1 || n > 255) return 2;
+        slow_halt();
         logres("PRESET "); logres(argv[2]); logres(" (web)\n");
         return type_key_num(0x02, n);
     }
@@ -4885,7 +5179,7 @@ int cmain(int argc, char **argv)
             sys(SYS_unlink, (long)LOCK, 0, 0, 0, 0, 0);
             handed = 1;
         }
-        if (handed && done && !homewatch && !profwatch) break;
+        if (handed && done && !homewatch && !profwatch && !prewatch) break;
         if (progmode && !handed) {   /* follow the player: badge stays while it plays */
             char want[12], got[40];
             int wn = utoa((u32)playpid, want), k, mine = 0, npx = progpx, nst = progstart, force = 0;
@@ -4928,6 +5222,34 @@ int cmain(int argc, char **argv)
             if (force || npx != progpx || nst != progstart) { progpx = npx; progstart = nst; paint(on, fail, 0); }
         }
         if (livewarn && !handed) { int w = 520 - (int)(((now_ms() - tstart) * 177) >> 10); live_bar(w < 0 ? 0 : w & ~3); }
+        if (prewatch) {   /* runs even off screen: a preset must never be lost */
+            u32 tr = now_ms() - tstart; int slow = tr >= PRE_MS && exists(PAT_HOLD);
+            if (slow || !exists(PAT_HOLD)) {
+                prewatch = 0; holdbar = -1;
+                if (slow) {
+                    static const char *w = "Slow move "; int k = 0; u32 s = slow_secs();
+                    while (w[k]) { prognote[k] = w[k]; k++; }
+                    k += utoa(s, prognote + k); prognote[k++] = ' '; prognote[k++] = 's'; prognote[k] = 0;
+                    logres("    slow move\n");
+                    sys(SYS_unlink, (long)PAT_PROG, 0, 0, 0, 0, 0);
+                    progmode = 1; progstart = 0; progpx = 0; playseen = 0;
+                }
+                playpid = sys(SYS_fork, 0, 0, 0, 0, 0, 0);
+                if (playpid == 0) {
+                    int rc = 0;
+                    sys(SYS_setsid, 0, 0, 0, 0, 0, 0);
+                    if (slow) rc = slow_play(presetnum, prekey, slow_secs() * 1000);
+                    if (slow && rc) logres("    camera did not answer, normal move\n");
+                    if (!slow || rc) rc = type_preset(presetnum, (unsigned char)hexbyte(argv[3]), argc > 4 ? (unsigned char)hexbyte(argv[4]) : 0);
+                    sys(SYS_exit, rc, 0, 0, 0, 0, 0);
+                }
+                if (until < t + 1500) until = t + 1500;
+                if (!handed) paint(on, fail, 0);
+            } else {
+                if (tr >= 180) { int nb = (int)(((tr - 180) * 488) >> 10); if (nb > 200) nb = 200; if (nb != holdbar) { holdbar = nb; if (!handed) paint(on, fail, 0); } }
+                if (until < t + 300) until = t + 300;
+            }
+        }
         if (patwatch && !handed) {   /* pattern/patrol number key: tap = once, hold = loop (real time: redraws slow the loop) */
             u32 tr = now_ms() - tstart;
             if (!exists(PAT_HOLD)) {

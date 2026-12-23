@@ -1,7 +1,7 @@
 # MGC Studio – PTZ Controller (YCS-31DP / S3) add-ons
 
 Add-ons for the Zowietek/SMTAV YCS-31DP ("S3") PTZ joystick controller, firmware v0.1.9_240722: on-screen badges and lens display,
-auto-tracking on F1/F2, preset / patrol / pattern / scene modes, location profiles, live protection with an OSEE GoStream vision mixer, and a web page for phones and laptops.
+auto-tracking on F1/F2, preset / patrol / pattern / scene modes, location profiles, slow preset moves, live protection and an ON AIR tag with an OSEE GoStream vision mixer, and a web page for phones and laptops.
 Unofficial: not made, supported or endorsed by the manufacturer. Use at your own risk and keep a backup of the controller first. Keep the
 controller on a trusted network only.
 
@@ -14,7 +14,7 @@ controller on a trusted network only.
 - Export your settings on the controller's own web page, and have the manufacturer's official v0.1.9 firmware file at hand: it is the way back if something goes wrong.
 - The controller restarts, so don't do this just before an event.
 - You need a Mac with Python 3, on the same network as the controller.
-- Download `ptz-controller-addons-v1.1.6.zip` from the [latest release](https://github.com/zacstudios/ptz-controller/releases/latest) and unzip it. If macOS blocks a `.command` file: System Settings > Privacy & Security > **Open Anyway**.
+- Download `ptz-controller-addons-v1.1.7.zip` from the [latest release](https://github.com/zacstudios/ptz-controller/releases/latest) and unzip it. If macOS blocks a `.command` file: System Settings > Privacy & Security > **Open Anyway**.
 
 **Way A: install from the Mac**
 1. Right-click **Check PTZ Controller.command** and choose **Open**.
@@ -843,7 +843,9 @@ off" (3.5 s; not over an open menu; moved right, x 528, while the scene or profi
   source 4001 + n and names the camera's IP, so cameras are matched by address. Result: `/tmp/ptztally` (`t <uptime>`, `<ip> <L|P|S>`);
   older than 5 s counts as no answer.
 - If the mixer does not answer for about 20 s, port 19010 is looked for on the camera's /24 network, then every 5 min. A new
-  address is saved. (Not tested on a real address change yet.)
+  address is saved. Tested with a wrong saved address: found
+  after about 20 s. Fades, the multi-source layout (source 5001)
+  and a picture-in-picture key are tested too.
 - Camera name panel: LIVE, PREVIEW, STANDBY or NO TALLY tag. Red 8 px frame while the selected camera is live (`frame_tick`), drawn only
   over see-through and grid pixels.
 - Live camera: preset, patrol, pattern, scene (any camera in it) and CALL HOME are held back until the same key comes again within 3 s
@@ -854,3 +856,16 @@ off" (3.5 s; not over an open menu; moved right, x 528, while the scene or profi
   (`/mnt/mtd/oem/etc/ptzlive.off`) keeps the tag and frame and holds nothing back.
 - Both settings are in the backup file and the restore point (`mixer`), not in location profiles.
 - Undo: `.bak-live` files (ptzosd in bin, libptzkeys-qt.so.5 in lib, web files in `/mnt/mtd/oem/etc/bak-live`), then restart qt.
+
+## ON AIR tag and slow preset moves
+
+- **ON AIR tag:** above the camera name (bottom left), shows what the mixer has on air when it is not just the selected camera.
+  Names: the camera's own name for PTZ cameras known to the controller, else the name set in the mixer (`shortName`, as its
+  multiview shows it), else the NDI name. Mixer names are only read, never changed. State: `/tmp/ptzair`.
+- **Slow preset move:** in PRESET MODE tap a number for the normal move, hold it (0.6 s) for a slow one with a progress bar.
+  Any key or the joystick stops it; the camera then stays where it is. On long moves the zoom can finish first.
+- Time: web page, Live tab, "Slow Preset Move" (off, 3, 5, 10 or 15 seconds; 10 at first), kept in `/mnt/mtd/oem/etc/ptzslow`
+  and in backups. When it is off, a preset starts as soon as the number is pressed.
+- The slow move needs the preset's exact position to be known; otherwise the camera makes the normal move.
+- A patrol's slow move now also stops the camera when the patrol is stopped partway (not yet tested in a patrol).
+- Undo: `.bak-move` files (ptzosd in bin, libptzkeys-qt.so.5 in lib, web files in `/mnt/mtd/oem/etc/bak-move`), then restart qt.
