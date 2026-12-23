@@ -1,7 +1,7 @@
 # MGC Studio – PTZ Controller (YCS-31DP / S3) add-ons
 
 Add-ons for the Zowietek/SMTAV YCS-31DP ("S3") PTZ joystick controller, firmware v0.1.9_240722: on-screen badges and lens display,
-auto-tracking on F1/F2, preset / patrol / pattern / scene modes, location profiles, slow preset moves, live protection and an ON AIR tag with an OSEE GoStream vision mixer, and a web page for phones and laptops.
+auto-tracking on F1/F2, preset / patrol / pattern / scene modes, location profiles, Quick Align for cameras that were set up slightly turned, slow preset moves, live protection and an ON AIR tag with an OSEE GoStream vision mixer, and a web page for phones and laptops.
 Unofficial: not made, supported or endorsed by the manufacturer. Use at your own risk and keep a backup of the controller first. Keep the
 controller on a trusted network only.
 
@@ -14,7 +14,7 @@ controller on a trusted network only.
 - Export your settings on the controller's own web page, and have the manufacturer's official v0.1.9 firmware file at hand: it is the way back if something goes wrong.
 - The controller restarts, so don't do this just before an event.
 - You need a Mac with Python 3, on the same network as the controller.
-- Download `ptz-controller-addons-v1.1.8.zip` from the [latest release](https://github.com/zacstudios/ptz-controller/releases/latest) and unzip it. If macOS blocks a `.command` file: System Settings > Privacy & Security > **Open Anyway**.
+- Download `ptz-controller-addons-v1.1.9.zip` from the [latest release](https://github.com/zacstudios/ptz-controller/releases/latest) and unzip it. If macOS blocks a `.command` file: System Settings > Privacy & Security > **Open Anyway**.
 
 **Way A: install from the Mac**
 1. Right-click **Check PTZ Controller.command** and choose **Open**.
@@ -846,7 +846,8 @@ off" (3.5 s; not over an open menu; moved right, x 528, while the scene or profi
   address is saved. Tested with a wrong saved address: found
   after about 20 s. Fades, the multi-source layout (source 5001)
   and a picture-in-picture key are tested too.
-- Camera name panel: LIVE, PREVIEW, STANDBY or NO TALLY tag. Red 8 px frame while the selected camera is live (`frame_tick`), drawn only
+- Camera name panel: LIVE, PREVIEW, STANDBY or NO TALLY (the mixer answers but does not have this camera) tag. Mixer silent: no tag,
+  after 10 s a small grey MIXER OFFLINE; nothing is held back or slowed then. Red 8 px frame while the selected camera is live (`frame_tick`), drawn only
   over see-through and grid pixels.
 - Live camera: preset, patrol, pattern, scene (any camera in it) and CALL HOME are held back until the same key comes again within 3 s
   (`live_gate`). CALL HOME is caught in the hook (`ptzkeys.c`) and typed by `ptzosd homelive`. The joystick runs at 60 % (`/tmp/ptzlive`),
@@ -865,7 +866,9 @@ off" (3.5 s; not over an open menu; moved right, x 528, while the scene or profi
 - An amber SLOW tag in the speed panel shows it (`speeds_render`; undo: `ptzosd.bak-slow`).
 - Web page: same tag; the server answers `"live":true` until the request comes with `&live=1`. "Live Protection" off
   (`/mnt/mtd/oem/etc/ptzlive.off`) keeps the tag and frame and holds nothing back.
-- Both settings are in the backup file and the restore point (`mixer`), not in location profiles.
+- Tally switch on the web page (`action=tally&on=0|1`): off moves `/mnt/mtd/oem/etc/ptzswitch` to `ptzswitch.off`, so everything acts as if
+  no mixer were set up, and the address is kept. Status: `tallyon`, `mixerok`. Undo: `ptzosd.bak-tallysw`, web files in `etc/bak-tallysw`.
+- These settings are in the backup file and the restore point (`mixer`: address, live protection, tally), not in location profiles.
 - Undo: `.bak-live` files (ptzosd in bin, libptzkeys-qt.so.5 in lib, web files in `/mnt/mtd/oem/etc/bak-live`), then restart qt.
 
 ## ON AIR tag and slow preset moves
@@ -880,3 +883,22 @@ off" (3.5 s; not over an open menu; moved right, x 528, while the scene or profi
 - The slow move needs the preset's exact position to be known; otherwise the camera makes the normal move.
 - A patrol's slow move now also stops the camera when the patrol is stopped partway (not yet tested in a patrol).
 - Undo: `.bak-move` files (ptzosd in bin, libptzkeys-qt.so.5 in lib, web files in `/mnt/mtd/oem/etc/bak-move`), then restart qt.
+
+## Quick Align on the web page; grid on the web pictures (2026-12-23)
+
+For cameras that are packed away and set up again slightly turned. Live tab > **Quick Align**.
+
+- Once per camera, with the presets right: point it at something fixed, **Save Reference…** (`ptzpat/<ip>_ref.txt|jpg|nm`: position, picture, name; part of profiles and backups).
+- Each time: **Start Quick Align** (goes to the reference), match the pictures (Overlay / Side by Side / Blink) by hand and with the arrows or joystick, **Apply Correction**. The difference is always measured from the reference, never added to the last one. **Undo** goes one step back, **Reset All Cameras** clears it.
+- `etc/ptzalign/<ip>` = `<pan> <tilt> <time>` in 1/100000; `<ip>.prev` for undo. Survives a restart; cleared when a location profile is loaded; not in backups.
+- Used for preset keys, slow moves, scenes, patrols and the start of patterns, always from the noted position (`_posN.txt`). A preset without a noted position goes to the camera's own preset, uncorrected. The camera's presets are never changed. CALL HOME is not corrected.
+- SET PRESET while a correction is on: the camera stores its own (shifted) position, the noted one is shifted back and marked `a`, so the noted position is used from then on.
+- Measured on a VX630A: more pan = right, more tilt = up; 1.0 is about 175 degrees of pan, 28 of tilt (tilt scale about 15 % different above and below level). Largest correction about 17 degrees sideways, 11 up or down. It corrects a turn, not a camera that stands in another place.
+- `ptzosd align pos|go|set|ref <ip>`, `align move <ip> <dpan> <dtilt>`, `corrscene <ip> <preset>`.
+- A live camera asks first; a camera with tracking on is refused.
+
+The live preview shows the controller's grid while Grid Lines is on; the Quick Align pictures always show it.
+
+Fixed: saving a scene on the web page failed with "bad preset" (the browser sends `:` as `%3A`).
+
+Undo: `bin/ptzosd.bak-align`, `etc/bak-align/`.

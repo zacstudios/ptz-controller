@@ -59,8 +59,8 @@
   /* tracking hero */
   .hero { padding:18px 16px 16px; }
   .hero .lbl { font-size:13px; color:var(--sub); text-transform:uppercase; letter-spacing:-.08px; }
-  .hero .cam { font:600 28px/1.2 -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif; margin:2px 0 10px; word-break:break-all; }
-  .pill { display:inline-flex; align-items:center; gap:6px; font-size:15px; font-weight:600; padding:5px 12px; border-radius:999px; background:var(--fill); color:var(--sub); }
+  .hero .cam { font:600 28px/1.2 -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif; margin:2px 0 10px; overflow-wrap:anywhere; }
+  .pill { white-space:nowrap; display:inline-flex; align-items:center; gap:6px; font-size:15px; font-weight:600; padding:5px 12px; border-radius:999px; background:var(--fill); color:var(--sub); }
   .pill.on { background:rgba(52,199,89,.16); color:var(--green); } .pill.off { color:var(--text); }
   .pill i { width:8px; height:8px; border-radius:50%; background:currentColor; }
   .pill.sm { font-size:13px; padding:3px 10px; } .pill.none { color:var(--red); }
@@ -170,13 +170,16 @@
   .topbar img { width:34px; height:34px; border-radius:8px; background:#fff; object-fit:contain; padding:2px; box-shadow:0 0 0 .5px rgba(0,0,0,.1); }
   .topbar .t { flex:1; min-width:0; display:flex; flex-direction:column; }
   .topbar .t b { font:700 22px/1.1 -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif; letter-spacing:.2px; }
-  .topbar .t span { font-size:12px; color:var(--sub); letter-spacing:-.05px; }
+  .topbar .t span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:12px; color:var(--sub); letter-spacing:-.05px; }
   .wrap { padding:4px 16px calc(96px + env(safe-area-inset-bottom)); }
   .page h2:first-child { margin-top:18px; }
   .camstrip { margin:14px 0 12px; }
   .camstrip.sticky { position:sticky; top:calc(57px + env(safe-area-inset-top)); z-index:5; background:var(--bg); padding:10px 0 8px; margin:0 0 6px; }
-  .herohead { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; }
-  .hero .cam { font-size:24px; margin:2px 0 0; }
+  .herohead { display:flex; align-items:center; white-space:nowrap; justify-content:space-between; gap:12px; }
+  .hero .cam { font-size:24px; margin:6px 0 0; }
+  #pg-cams, #pg-settings { padding-top:14px; } #pg-settings .backbtn { padding-top:0; }
+  .scenes button.add:only-child { grid-column:1 / -1; } #gokeys button.wide { grid-column:1 / -1; }
+  .row select#cc-slow { flex:none; }
   .scenes { display:grid; grid-template-columns:1fr 1fr; gap:10px; padding:12px; }
   .scenes button { appearance:none; border:0; border-radius:12px; background:var(--fill); color:var(--text); font:inherit; font-size:16px; font-weight:600; padding:14px 10px; cursor:pointer; text-align:left; }
   .scenes button span { display:block; font-size:12px; font-weight:400; color:var(--sub); margin-top:2px; }
@@ -209,8 +212,19 @@
   .backbtn { appearance:none; border:0; background:none; color:var(--blue); font:inherit; font-size:17px; padding:14px 0 0; cursor:pointer; }
   @media (min-width:760px) { .tabbar { left:50%; right:auto; transform:translateX(-50%); width:520px; bottom:14px; border-radius:18px; border:.5px solid var(--sep); padding-bottom:6px; box-shadow:0 8px 30px rgba(0,0,0,.12); } }
   .toast { bottom:calc(84px + env(safe-area-inset-bottom)); }
-.tly{display:inline-block;margin-left:6px;padding:2px 8px;border-radius:6px;font-size:11px;font-weight:700;letter-spacing:.04em;color:#fff;background:#6a6e78}
+.tly{display:inline-block;margin-left:8px;padding:2px 8px;border-radius:6px;font-size:11px;font-weight:700;letter-spacing:.04em;color:#fff;background:#6a6e78}
+span.gl,.preview span.gl{position:absolute;inset:0;padding:0;margin:0;background:none;border-radius:0;pointer-events:none;display:none}span.gl.on,.preview span.gl.on{display:block}
+.gl i{position:absolute;background:rgba(255,255,255,.62)}.gl i:nth-child(1),.gl i:nth-child(2){top:0;bottom:0;width:1px}.gl i:nth-child(1){left:33.33%}.gl i:nth-child(2){left:66.66%}
+.gl i:nth-child(3),.gl i:nth-child(4){left:0;right:0;height:1px}.gl i:nth-child(3){top:33.33%}.gl i:nth-child(4){top:66.66%}
+.gl i:nth-child(5){left:47%;width:6%;top:50%;height:1.5px;margin-top:-.75px;background:#fff}.gl i:nth-child(6){top:44.7%;height:10.6%;left:50%;width:1.5px;margin-left:-.75px;background:#fff}
+.cmp{display:grid;gap:8px}.cmp.side{margin-bottom:12px}.cmp .fr{position:relative;border-radius:12px;overflow:hidden;background:#000;aspect-ratio:16/9;grid-area:1/1}.cmp .fr img{display:block;width:100%;height:100%;object-fit:cover}
+.cmp #al-lv{background:none}.cmp.side #al-lv{grid-area:2/1;background:#000}.cmp .fr b{position:absolute;left:8px;top:8px;font-size:12px;font-weight:600;color:#fff;background:rgba(0,0,0,.55);border-radius:6px;padding:2px 8px;z-index:2}
+@media (min-width:560px){.cmp.side{grid-template-columns:1fr 1fr}.cmp.side #al-lv{grid-area:1/2}}
+.alsl{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--sub);padding:10px 2px}.alsl input{flex:1;accent-color:var(--blue)}
+.nud{display:flex;align-items:center;gap:16px;padding:12px 16px}.nud .pad3{display:grid;grid-template-columns:repeat(3,56px);gap:8px}.nud .pad3 button{appearance:none;border:0;height:48px;border-radius:12px;background:var(--fill);color:var(--blue);font-size:19px;cursor:pointer;touch-action:manipulation}.nud .pad3 button:active{background:var(--press);transform:scale(.96)}
+.nud .r{flex:1;min-width:0}.nud .lbl{font-size:13px;color:var(--sub);margin-bottom:6px}.steps{margin:12px 16px;padding-left:18px;font-size:15px;color:var(--sub);line-height:1.4}.steps b{color:var(--text)}
 .tly.L{background:#d62f2f}.tly.P{background:#2e9e4f}.tly.U{background:#f2b21c;color:#1e1e1e}
+  @media (max-width:350px) { .herohead { gap:6px; } .hero .pill { font-size:13px; padding:4px 9px; } .tly { margin-left:5px; padding:2px 6px; } .seg.big button { font-size:14px; } }
 </style>
 </head>
 <body>
@@ -226,13 +240,16 @@
 <section class="page" id="pg-live">
   <div class="camstrip"><div class="seg big" id="camseg"></div></div>
 
-  <div class="preview" id="pvbox"><img id="pv" alt=""><span id="pvnote">Preview</span><button id="pvbtn" aria-label="Pause preview">❚❚</button></div>
+  <div class="preview" id="pvbox"><img id="pv" alt=""><span class="gl" id="pvgl"><i></i><i></i><i></i><i></i><i></i><i></i></span><span id="pvnote">Preview</span><button id="pvbtn" aria-label="Pause preview">❚❚</button></div>
+
+  <div class="group" style="margin-bottom:12px"><div class="row tap chev" id="al-open"><span class="icon" style="background:var(--orange)">⌖</span><span class="k">Quick Align<span class="sub" id="al-sum">For a camera that was set up slightly turned</span></span></div></div>
 
   <div class="group hero">
     <div class="herohead">
-      <div><div class="lbl">Selected camera <span class="tly" id="tly" style="display:none"></span></div><div class="cam" id="cam">–</div></div>
+      <div class="lbl">Selected<span class="tly" id="tly" style="display:none"></span></div>
       <span class="pill" id="track"><i></i><span>Unknown</span></span>
     </div>
+    <div class="cam" id="cam">–</div>
     <div class="btns">
       <button class="btn green" data-act="on">Tracking On</button>
       <button class="btn" data-act="off">Tracking Off</button>
@@ -262,6 +279,7 @@
     <div class="row"><span class="k">Framing Grid</span><label class="sw"><input type="checkbox" id="cc-grid"><span></span></label></div>
     <div class="row"><span class="k">Lens Display</span><label class="sw"><input type="checkbox" id="cc-lens"><span></span></label></div>
     <div class="row tap chev" id="cc-sw"><span class="k">Vision Mixer<span class="sub">OSEE GoStream: shows which camera is live</span></span><span class="v" id="cc-swv">Not set</span></div>
+    <div class="row" id="cc-tarow" style="display:none"><span class="k">Tally<span class="sub" id="cc-tasub">Live and preview tags, red frame, Live Protection</span></span><label class="sw"><input type="checkbox" id="cc-ta"><span></span></label></div>
     <div class="row" id="cc-lgrow" style="display:none"><span class="k">Live Protection<span class="sub">Asks before a live camera moves, slower joystick and zoom</span></span><label class="sw"><input type="checkbox" id="cc-lg"><span></span></label></div>
     <div class="row"><span class="k">Slower Pan When Zoomed<span class="sub" id="cc-zsub">Joystick eases off as you zoom in</span></span><label class="sw"><input type="checkbox" id="cc-zs"><span></span></label></div>
     <div class="row"><span class="k">Slow Preset Move<span class="sub">Hold the number instead of tapping it</span></span>
@@ -278,13 +296,43 @@
   <div class="foot">Tracking of every camera, checked every 2 s. Buttons: same as holding F1 or F2 on the controller.</div>
 </section>
 
+<!-- ===================== QUICK ALIGN (opened from Live) ===================== -->
+<section class="page" id="pg-align" hidden>
+  <button class="backbtn" id="al-back">‹ Live</button>
+  <div class="camstrip"><div class="seg big" id="alseg"></div></div>
+  <div class="cmp" id="al-cmp">
+    <div class="fr" id="al-rf"><img id="al-ref" alt="Reference picture"><b>Photo</b><span class="gl on"><i></i><i></i><i></i><i></i><i></i><i></i></span></div>
+    <div class="fr" id="al-lv"><img id="al-live" alt="Live picture"><b id="al-tag" style="left:auto;right:8px">Live</b><span class="gl on"><i></i><i></i><i></i><i></i><i></i><i></i></span></div>
+  </div>
+  <div class="alsl" id="al-slr"><span>Photo</span><input type="range" id="al-op" min="0" max="100" value="50" aria-label="Photo or live"><span>Live</span></div>
+  <div class="seg" id="al-mode"><button data-am="over" class="sel">Overlay</button><button data-am="side">Side by Side</button><button data-am="blink">Blink</button></div>
+  <div id="al-new" style="display:none">
+    <div class="group" style="margin-top:12px"><ol class="steps"><li>With the presets still right, point this camera at something fixed in the hall, such as the corner of a window.</li><li>Zoom in, and put it on the centre cross.</li><li>Save it as the reference.</li></ol></div>
+  </div>
+  <div class="btns" id="al-start" style="margin-top:14px;grid-template-columns:1fr"><button class="btn fill" id="al-go">Start Quick Align</button></div>
+  <div id="al-work" style="display:none">
+    <div class="group" style="margin-top:12px"><ol class="steps"><li>Turn the tripod head until the two pictures nearly match, then lock it.</li><li>Fine-tune with the arrows or the joystick.</li></ol></div>
+    <div class="group" style="margin-top:12px"><div class="nud"><div class="pad3"><span></span><button data-nx="0" data-ny="1" aria-label="Up">▲</button><span></span><button data-nx="-1" data-ny="0" aria-label="Left">◀</button><span></span><button data-nx="1" data-ny="0" aria-label="Right">▶</button><span></span><button data-nx="0" data-ny="-1" aria-label="Down">▼</button><span></span></div>
+      <div class="r"><div class="lbl">Step</div><div class="seg" id="al-step"><button data-as="1" class="sel">Fine</button><button data-as="6">Big</button></div><div class="lbl" style="margin:12px 0 2px">Camera moved</div><b id="al-diff" style="font-weight:600">–</b></div></div></div>
+    <div class="btns" style="margin-top:14px"><button class="btn" id="al-cancel">Cancel</button><button class="btn fill" id="al-apply">Apply Correction</button></div>
+  </div>
+  <h2>Correction</h2>
+  <div class="group" id="al-list"></div>
+  <div class="foot">Used for presets, slow moves, scenes, patrols and patterns. The presets in the camera are not changed, and <b>CALL HOME</b> is not corrected.</div>
+  <div class="group" style="margin-top:14px"><div class="row action" id="al-undo">Undo Last Correction</div><div class="row action danger" id="al-reset">Reset All Cameras (Pack Away)</div></div>
+  <h2>Reference</h2>
+  <div class="group"><div class="row"><span class="k">Reference Photo<span class="sub" id="al-rinfo">None yet</span></span></div>
+    <div class="row"><span class="k">Presets Ready<span class="sub">Only presets with a noted position can be corrected: save them on the controller, or use Learn Presets</span></span><span class="v" id="al-noted">–</span></div>
+    <div class="row action" id="al-save">Save New Reference…</div></div>
+</section>
+
 <!-- ===================== MOVES ===================== -->
 <section class="page" id="pg-moves" hidden>
   <div class="camstrip sticky">
     <div class="seg big" id="pcamseg"></div>
     <div class="seg" id="mseg" style="margin-top:8px"><button data-m="patrols" class="sel">Patrols</button><button data-m="patterns">Patterns</button><button data-m="presets">Presets</button></div>
   </div>
-  <div class="foot" id="mcamnote" style="margin-top:0"></div>
+  <div class="foot" id="mcamnote" style="margin:2px 16px 10px"></div>
 
   <div id="m-patrols">
     <div class="group" id="plist"><div class="row"><span class="k" style="color:var(--sub)">Loading…</span></div></div>
@@ -372,7 +420,7 @@
   <div class="subpage" id="sub-bk" hidden>
     <h2>Save a Backup</h2>
     <div class="group">
-      <div class="row tap" id="rp-save"><span class="icon" style="background:var(--blue)">⇪</span><span class="k">Save on Controller<span class="sub" id="rp-sub">–</span></span><span class="v" id="rp-sum">–</span></div>
+      <div class="row tap" id="rp-save"><span class="icon" style="background:var(--blue)">⇪</span><span class="k">Save on Controller<span class="sub" id="rp-sub">–</span><span class="sub" id="rp-sum"></span></span></div>
       <a class="row tap" id="bk-dl" href="/cgi-bin/mgc.cgi?action=backup" download="ptz-controller-backup.tgz" style="color:inherit;text-decoration:none"><span class="icon" style="background:var(--green)">⇩</span><span class="k">Download to This Phone or Computer<span class="sub">A small file to keep safe</span></span></a>
     </div>
     <h2>Restore</h2>
@@ -515,7 +563,7 @@ function liveAsk(go) {
   alertBox('Camera Is Live', 'Viewers will see this move.', [{t:'Cancel', strong:true}, {t:'Move Anyway', danger:true, fn: go}]);
 }
 /* ---------- status ---------- */
-let selectedIp = '', online = false, lastFull = 0, trkKey = '';
+let alReady = false, selectedIp = '', online = false, lastFull = 0, trkKey = '';
 /* every camera's tracking state (All Cameras card); redrawn only when something changed */
 const trkSeen = {};   /* one lost message is not "No answer": keep the last state for 6 s */
 function trkRender(list, sel) {
@@ -557,7 +605,7 @@ async function refresh() {
       $('crashcount').textContent = '· ' + s.crashes;
       $('crashlog').textContent = s.crashlog.length ? s.crashlog.slice().reverse().join('\n') : 'Nothing logged yet.';
     }
-    if (s.camera !== selectedIp) { selectedIp = s.camera; camsRender(); quickLoad(); movesNote(); goPics = {}; goRender(); goPicsLoad(); }
+    if (s.camera !== selectedIp) { selectedIp = s.camera; if (alReady) alCam(); camsRender(); quickLoad(); movesNote(); goPics = {}; goRender(); goPicsLoad(); }
     if (s.presses) $('sum-st').textContent = (s.screen_running && s.addon_loaded && s.watchdog && s.controller_running ? 'All running' : 'Something is not running') + ' · boot ' + (s.boot || '?');
     ccStatus(s);
   } catch (e) {
@@ -586,14 +634,14 @@ function camsRender() {
   const seg = $('camseg');
   const sh = cams.length ? cams.map(c => '<button data-cam="' + c.id + '" class="' + (c.ip === selectedIp ? 'sel' : '') + '">' + esc(camName(c)) + '</button>').join('')
                          : '<span class="k" style="color:var(--sub);padding:6px">No cameras yet</span>';
-  if (seg.dataset.h !== sh) { seg.innerHTML = sh; seg.dataset.h = sh; }
+  for (const e of [seg, $('alseg')]) if (e.dataset.h !== sh) { e.innerHTML = sh; e.dataset.h = sh; }
   if (!cams.length) { g.innerHTML = '<div class="row"><span class="k" style="color:var(--sub)">No cameras yet</span></div>'; return; }
   g.innerHTML = cams.map(c =>
     '<div class="row tap chev" data-edit="' + c.id + '"><span class="icon" style="background:' + (c.ip === selectedIp ? 'var(--blue)' : 'var(--grey)') + '">' + c.id + '</span>' +
     '<span class="k">' + esc(camName(c)) + (c.ip === selectedIp ? '<span class="badge">Selected</span>' : '') +
-    '<span class="sub">' + esc(c.ip) + ' · Port ' + c.port + ' · ' + esc(c.user) + (c.haspass ? '' : ' · no password') + '</span></span></div>').join('');
+    '<span class="sub">' + esc(c.ip) + ':' + c.port + ' · ' + esc(c.user) + (c.haspass ? '' : ' · no password') + '</span></span></div>').join('');
 }
-$('camseg').addEventListener('click', async e => {
+for (const id of ['camseg', 'alseg']) $(id).addEventListener('click', async e => {
   const b = e.target.closest('[data-cam]'); if (!b) return;
   try { const r = await api('cam&n=' + b.dataset.cam); r.ok ? toast('Selecting ' + b.textContent + '…') : toast(r.error || 'Something went wrong'); }
   catch (e) { toast('Could not reach the controller'); }
@@ -935,6 +983,7 @@ $('cc-zs').onchange = e => simple('zoomspeed&on=' + (e.target.checked ? 1 : 0), 
 $('cc-slow').onchange = e => { const v = +e.target.value; e.target.blur(); simple('slowmove&s=' + v, v ? 'Slow preset move: ' + v + ' seconds' : 'Slow preset move off'); };
 $('cc-lens').onchange = e => simple('lensdisp&on=' + (e.target.checked ? 1 : 0), 'Lens display ' + (e.target.checked ? 'on' : 'off'));
 $('cc-lg').onchange = e => simple('liveguard&on=' + (e.target.checked ? 1 : 0), 'Live protection ' + (e.target.checked ? 'on' : 'off'));
+$('cc-ta').onchange = e => { simple('tally&on=' + (e.target.checked ? 1 : 0), 'Tally ' + (e.target.checked ? 'on' : 'off')); e.target.blur(); setTimeout(refresh, 1500); };
 $('cc-sw').onclick = () => {
   const v = prompt('Address of the OSEE GoStream mixer (empty = none)', swIp); if (v === null) return;
   simple('switcher&ip=' + encodeURIComponent(v.trim()), v.trim() ? 'Mixer saved' : 'Mixer removed'); setTimeout(refresh, 1500);
@@ -943,11 +992,16 @@ let swIp = '';
 function ccStatus(s) {
   swIp = s.switcher || '';
   { const t = $('tly'), w = { L: 'LIVE', P: 'PREVIEW', S: 'STANDBY', U: 'NO TALLY' }[s.tally]; t.style.display = w ? '' : 'none'; t.textContent = w || ''; t.className = 'tly ' + (s.tally || ''); }
-  $('cc-swv').textContent = swIp || 'Not set'; $('cc-lgrow').style.display = swIp ? '' : 'none';
+  { const on = !!swIp && s.tallyon !== false, bad = on && s.mixerok === false;
+    $('cc-swv').textContent = !swIp ? 'Not set' : bad ? 'Not reachable' : swIp;
+    $('cc-tarow').style.display = swIp ? '' : 'none'; $('cc-lgrow').style.display = on ? '' : 'none';
+    if (document.activeElement !== $('cc-ta')) $('cc-ta').checked = on;
+    $('cc-tasub').textContent = bad ? 'No tags and no Live Protection until the mixer answers' : 'Live and preview tags, red frame, Live Protection'; }
   if (document.activeElement !== $('cc-lg')) $('cc-lg').checked = s.liveguard !== false;
   const c = cams.find(x => x.ip === s.camera);
   $('cc-cam').textContent = c ? '· ' + camName(c) : '';
   if (document.activeElement !== $('cc-grid')) $('cc-grid').checked = !!s.grid;
+  $('pvgl').classList.toggle('on', !!s.grid);
   if (document.activeElement !== $('cc-lens')) $('cc-lens').checked = s.lensdisp !== false;
   if (document.activeElement !== $('cc-slow') && s.slowmove !== undefined) $('cc-slow').value = String(s.slowmove);
   if (document.activeElement !== $('cc-zs')) $('cc-zs').checked = s.zoomspeed !== false;
@@ -1163,12 +1217,12 @@ $('bk-file').onchange = () => {
 
 
 /* ---------- app shell: tabs, settings sub-pages, moves sub-tabs ---------- */
-const TITLES = {live:'Live', moves:'Moves', cams:'Cameras', settings:'Settings'};
+const TITLES = {live:'Live', align:'Quick Align', moves:'Moves', cams:'Cameras', settings:'Settings'};
 const SUBT = {net:'Network', gen:'General', prof:'Location Profiles', bk:'Backup', st:'Status & Logs'};
 let tab = 'live', sub = '';
 function show() {
   for (const t in TITLES) $('pg-' + t).hidden = t !== tab;
-  document.querySelectorAll('.tabbar button').forEach(b => b.classList.toggle('sel', b.dataset.tab === tab));
+  document.querySelectorAll('.tabbar button').forEach(b => b.classList.toggle('sel', b.dataset.tab === (tab === 'align' ? 'live' : tab)));
   const inSub = tab === 'settings' && sub;
   document.querySelectorAll('#pg-settings > .group').forEach(g => g.hidden = !!inSub);
   document.querySelectorAll('.subpage').forEach(p => p.hidden = !inSub || p.id !== 'sub-' + sub);
@@ -1186,7 +1240,8 @@ function route() {
   const m = (location.hash || '#live').slice(1).split('/');
   tab = TITLES[m[0]] ? m[0] : 'live'; sub = tab === 'settings' && SUBT[m[1]] ? m[1] : '';
   show(); window.scrollTo(0, 0);
-  if (tab === 'live' && typeof pvTick === 'function') setTimeout(pvTick, 0);
+  if ((tab === 'live' || tab === 'align') && typeof pvTick === 'function') setTimeout(pvTick, 0);
+  if (alReady) alCam();
   if (tab === 'moves') { patrolsRender(); const b = document.querySelector('#mseg [data-m="' + m[1] + '"]'); if (b) b.click(); }   /* #moves/patterns opens that sub-tab */
 }
 window.addEventListener('popstate', route);
@@ -1201,7 +1256,7 @@ $('mseg').addEventListener('click', e => {
 });
 function movesNote() {
   const c = cams.find(x => x.ip === pIp);
-  $('mcamnote').textContent = c ? camName(c) + ' · Camera ' + c.id + ' · ' + c.ip + (c.ip === selectedIp ? ' · selected now' : ' · playing selects it first') : '';
+  $('mcamnote').textContent = c ? 'Camera ' + c.id + ' · ' + c.ip + (c.ip === selectedIp ? ' · selected now' : ' · playing selects it first') : '';
 }
 
 /* ---------- quick play (live tab): patrols and patterns of the selected camera ---------- */
@@ -1235,7 +1290,7 @@ function pvShow() { $('pvbtn').textContent = pvOn ? '❚❚' : '▶'; $('pvbtn')
 $('pvbtn').onclick = () => { pvOn = !pvOn; try { localStorage.setItem('pv', pvOn ? '1' : '0'); } catch (e) {} pvShow(); pvTick(); };
 function pvNext(gap) { clearTimeout(pvTimer); pvTimer = setTimeout(pvTick, gap); }
 function pvTick() {
-  if (!pvOn || pvBusy || document.hidden || tab !== 'live' || !selectedIp) return;
+  if ((!pvOn && tab !== 'align') || pvBusy || document.hidden || (tab !== 'live' && tab !== 'align') || !selectedIp) return;
   if (pvProxy && Date.now() - pvProxyAt > 60000) { pvProxy = false; pvFail = 0; }   /* try the camera itself again now and then */
   pvBusy = true;
   const ip = selectedIp, img = new Image(), t0 = Date.now(), proxy = pvProxy;
@@ -1243,7 +1298,7 @@ function pvTick() {
   const guard = setTimeout(() => { img.src = ''; done(); pvFailed(proxy); }, 5000);   /* a stuck request never stalls the preview */
   img.onload = () => {
     done(); pvFail = 0;
-    if (ip === selectedIp) { $('pv').src = img.src; pvLast = Date.now(); $('pvnote').textContent = 'Live' + (proxy ? ' (via controller)' : ''); }
+    if (ip === selectedIp) { $(tab === 'align' ? 'al-live' : 'pv').src = img.src; pvLast = Date.now(); $('pvnote').textContent = 'Live' + (proxy ? ' (via controller)' : ''); }
     pvNext(proxy ? PV_GAP_PROXY : PV_GAP_DIRECT);
   };
   img.onerror = () => { done(); pvFailed(proxy); };
@@ -1329,12 +1384,110 @@ $('sc-save').onclick = () => {
 };
 $('sc-del').onclick = () => alertBox('Delete Scene?', esc($('sc-name').value) + ' will be removed.', [{t:'Cancel'}, {t:'Delete', danger:true, strong:true, fn: () => scSave('', '')}]);
 
+/* ---------- Quick Align: a camera that was set up slightly turned ---------- */
+const AL_PAN = 175, AL_TILT = 28;   /* degrees for 1.0 of the camera's position, about */
+let AL = null, alOn = false, alMode = 'over', alStep = 1, alPos = null, alQ = [0, 0], alSend = false, alLive = false, alTimer = 0, alBl = 0;
+const alC = () => AL && AL.cams.find(c => c.ip === selectedIp);
+function alRef(c) { return c.ref.split(',').slice(0, 3).map(v => Math.round(parseFloat(v) * 1e5) || 0); }
+function alDeg(x, y) {   /* more pan = further right, more tilt = further up (measured on the pictures) */
+  const a = Math.abs(x) / 1e5 * AL_PAN, b = Math.abs(y) / 1e5 * AL_TILT, t = [];
+  if (a >= .05) t.push(a.toFixed(1) + '° ' + (x > 0 ? 'right' : 'left')); if (b >= .05) t.push(b.toFixed(1) + '° ' + (y > 0 ? 'up' : 'down'));
+  return t.join(', ') || 'No difference';
+}
+function alWhen(t) {
+  const d = new Date(t * 1000), n = new Date(); if (d.getFullYear() < 2024) return 'earlier';
+  return d.toDateString() === n.toDateString() ? 'today, ' + d.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'}) : d.toLocaleDateString([], {day:'numeric', month:'long'});
+}
+const alToday = c => c.at && new Date(c.at * 1000).toDateString() === new Date().toDateString();
+async function alLoad() { try { const r = await api('align'); if (r.ok) { AL = r; alRender(); } } catch (e) {} }
+function alRender() {
+  if (!AL) return;
+  const have = AL.cams.filter(c => c.ref), c = alC(), nm = k => camName(cams.find(x => x.ip === k.ip)) || 'Camera ' + k.id;
+  $('al-sum').textContent = !have.length ? 'For a camera that was set up slightly turned' :
+    have.every(alToday) ? 'Aligned ' + alWhen(Math.min(...have.map(k => k.at))) : have.some(k => k.x || k.y) ? 'A correction from ' + alWhen(Math.max(...have.map(k => k.at))) + ' is on' : 'Not aligned today';
+  $('al-list').innerHTML = AL.cams.map(k => '<div class="row"><span class="k">' + esc(nm(k)) + '<span class="sub">' + (!k.ref ? 'No reference yet' : k.at ? 'Applied ' + alWhen(k.at) : 'Not aligned') + '</span></span><span class="v">' +
+    (k.at ? alDeg(k.x, k.y) : k.ref ? 'No correction' : '–') + '</span></div>').join('') || '<div class="row">No cameras yet</div>';
+  if (!c) return;
+  const ref = !!c.ref; if (!ref) alOn = false;
+  $('al-new').style.display = ref ? 'none' : ''; $('al-rf').style.display = c.pic ? '' : 'none';
+  $('al-slr').style.display = ref && alMode === 'over' ? '' : 'none'; $('al-mode').style.display = ref ? '' : 'none';
+  $('al-start').style.display = ref && !alOn ? '' : 'none'; $('al-work').style.display = alOn ? '' : 'none';
+  const src = c.pic ? '/cgi-bin/mgc.cgi?action=alignpic&ip=' + encodeURIComponent(c.ip) + '&t=' + c.reft : '';
+  if ($('al-ref').dataset.s !== src) { $('al-ref').dataset.s = src; if (src) $('al-ref').src = src; else $('al-ref').removeAttribute('src'); }
+  $('al-rinfo').textContent = ref ? (c.refname ? c.refname + ', saved ' : 'Saved ') + alWhen(c.reft) : 'None yet';
+  $('al-noted').textContent = c.noted; $('al-save').textContent = ref ? 'Save New Reference…' : 'Save Reference…';
+  $('al-undo').setAttribute('aria-disabled', c.undo ? 'false' : 'true');
+  $('al-cmp').classList.toggle('side', alMode === 'side' && ref);
+  alShade();
+}
+function alShade() {
+  const c = alC(), over = c && c.pic, bl = over && alMode === 'blink';
+  $('al-live').style.opacity = !over || alMode === 'side' ? 1 : bl ? (alBl & 1 ? 1 : 0) : $('al-op').value / 100;
+  $('al-tag').style.display = bl && !(alBl & 1) ? 'none' : ''; $('al-rf').querySelector('b').style.display = bl && alBl & 1 ? 'none' : '';
+}
+function alCam() { alOn = false; alPos = null; alQ = [0, 0]; alLive = false; $('al-live').removeAttribute('src'); if (tab === 'align') alLoad(); alRender(); }
+async function alPost(q, f, live) {
+  try { return await post(q + (live ? '&live=1' : ''), Object.assign({ip:selectedIp}, f || {})); }
+  catch (e) { return {ok:false, error:'Could not reach the controller'}; }
+}
+async function alStart(live) {
+  const ip = selectedIp, r = await alPost('aligngo', {}, live);
+  if (r.live) { liveAsk(() => alStart(true)); return; }
+  if (!r.ok) { alertBox('Cannot Start', esc(r.error || 'Something went wrong')); return; }
+  if (ip !== selectedIp) return;
+  alLive = !!live; alOn = true; alPos = null; alRender(); toast('Moving to the reference…'); alWatch();
+}
+async function alWatch() {   /* where the camera is, while aligning */
+  clearTimeout(alTimer); if (!alOn || tab !== 'align') return;
+  if (!document.hidden && !alSend) { const ip = selectedIp; try { const r = await api('alignpos&ip=' + encodeURIComponent(ip)); if (r.ok && ip === selectedIp && alOn) { alPos = r.pos; const f = alRef(alC()); $('al-diff').textContent = alDeg(alPos[0] - f[0], alPos[1] - f[1]); } } catch (e) {} }
+  clearTimeout(alTimer); alTimer = setTimeout(alWatch, 1200);
+}
+async function alNudge(nx, ny) {   /* a step is part of the picture's width, so it feels the same at any zoom */
+  const z = alPos ? alPos[2] / 1e5 : alRef(alC())[2] / 1e5, view = 60 / Math.pow(10, Math.max(0, Math.min(1, z)));
+  alQ[0] += nx * Math.max(40, view * .015 * alStep / AL_PAN * 1e5); alQ[1] += ny * Math.max(40, view * .015 * alStep / AL_TILT * 1e5);
+  if (alSend) return;
+  alSend = true;
+  while (alOn && (Math.abs(alQ[0]) >= 1 || Math.abs(alQ[1]) >= 1)) {   /* one request at a time; taps meanwhile are added up */
+    const q = alQ.map((v, i) => { const m = i ? 20000 : 5000; return Math.max(-m, Math.min(m, Math.round(v))); }); alQ = [0, 0];
+    const r = await alPost('alignmove', {x:q[0], y:q[1]}, alLive);
+    if (r.live) { alSend = false; alQ = [0, 0]; liveAsk(() => { alLive = true; alNudge(nx, ny); }); return; }
+    if (!r.ok) { toast(r.error || 'Something went wrong', true); break; }
+  }
+  alSend = false; alQ = [0, 0];
+}
+async function alSaveRef(name) {
+  const r = await alPost('alignref', {name}); if (!r.ok) { alertBox('Not Saved', esc(r.error || 'Something went wrong')); return; }
+  toast('Reference saved'); alLoad();
+}
+$('al-open').onclick = () => go('align'); $('al-back').onclick = () => go('live');
+$('al-go').onclick = () => alStart(false);
+$('al-cancel').onclick = () => { alOn = false; alRender(); };
+$('al-op').oninput = alShade;
+$('al-mode').onclick = e => { const b = e.target.closest('[data-am]'); if (!b) return; alMode = b.dataset.am; [...$('al-mode').children].forEach(x => x.classList.toggle('sel', x === b)); alRender(); };
+$('al-step').onclick = e => { const b = e.target.closest('[data-as]'); if (!b) return; alStep = +b.dataset.as; [...$('al-step').children].forEach(x => x.classList.toggle('sel', x === b)); };
+document.querySelectorAll('[data-nx]').forEach(b => b.onclick = () => alNudge(+b.dataset.nx, +b.dataset.ny));
+$('al-apply').onclick = async () => {
+  $('al-apply').disabled = true; const r = await alPost('alignset'); $('al-apply').disabled = false;
+  if (!r.ok) { alertBox('Not Applied', esc(r.error || 'Something went wrong')); return; }
+  alOn = false; toast('Correction applied'); alLoad();
+};
+$('al-undo').onclick = async () => { const r = await alPost('alignundo'); toast(r.ok ? 'Undone' : r.error); alLoad(); };
+$('al-reset').onclick = () => alertBox('Reset All Cameras?', 'Presets go back to their original positions. The reference photos are kept.', [{t:'Cancel'}, {t:'Reset', danger:true, strong:true, fn: async () => { const r = await alPost('alignreset', {ip:''}); toast(r.ok ? 'Corrections reset' : r.error); alLoad(); }}]);
+$('al-save').onclick = () => {
+  const c = alC(); if (!c) return;
+  const ask = () => { const n = prompt('What does the camera point at? (optional)', c.refname || ''); if (n !== null) alSaveRef(n.replace(/[^A-Za-z0-9 ._-]/g, '')); };
+  if (c.ref) alertBox('Replace the Reference?', 'The camera’s picture and position now become the reference. Only do this while its presets are right.', [{t:'Cancel'}, {t:'Replace', danger:true, fn: ask}]); else ask();
+};
+setInterval(() => { if (alMode === 'blink' && tab === 'align') { alBl++; alShade(); } }, 600);
+setInterval(() => { if (!document.hidden && (tab === 'live' || tab === 'align') && !alOn) alLoad(); }, 30000);
+alReady = true;
+
 /* ---------- start ---------- */
 let wasOnline = true;
 setInterval(async () => { if (document.hidden) return; await refresh(); if (online && !wasOnline) { camsLoad(); settingsLoad(); rpLoad(); } wasOnline = online; }, 2000);
 setInterval(() => { if (!document.hidden) camsLoad(); }, 15000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { refresh(); camsLoad(); quickLoad(); pvTick(); } });
-route(); refresh(); camsLoad(); settingsLoad(); rpLoad(); learnWatch(); scenesLoad(); pfLoad().then(pfResume);
+route(); refresh(); camsLoad(); settingsLoad(); rpLoad(); learnWatch(); scenesLoad(); alLoad(); pfLoad().then(pfResume);
 setInterval(() => { if (!document.hidden) { quickLoad(); goPicsLoad(); } }, 10000);
 setInterval(() => { if (!document.hidden && scData.length) scPicsLoad(); }, 60000);
 setInterval(() => { if (pIp && !document.hidden && tab === 'moves') { patternsLoad(); presetsLoad(); } }, 20000);

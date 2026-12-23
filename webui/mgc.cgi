@@ -24,6 +24,9 @@
 #   ?action=profiles          location profiles (JSON); ?action=profsave (POST) n=0 (new) or 1-8 & name= ; ?action=profdel (POST) n=
 #   ?action=profload (POST)   n=0-8&write=0|1  switch to a profile (0 = how it was before the last switch); write=1 also
 #                             saves its preset positions into the cameras;  ?action=profstate  progress of that
+#   ?action=align             Quick Align: reference and correction of every camera (JSON); ?action=alignpos&ip=IP  where it is now;
+#                             ?action=alignpic&ip=IP  reference picture; (POST, ip=) ?action=aligngo | alignmove (&x=&y=) | alignset |
+#                             alignref (&name=) | alignundo | alignreset (no ip = every camera)
 #   ?action=slowmove&s=N     slow preset move (number held in preset mode): 3, 5, 10 or 15 seconds, 0 = off
 #   ?action=settings          language, key sound, firmware and network settings (JSON)
 #   ?action=setedit  (POST)   what=system&language=0-2&sound=0|1 | what=network&type=0|1&ip=&mask=&gateway=&dns= | what=restart
@@ -40,12 +43,22 @@ zs_save() { if [ -f /mnt/mtd/oem/etc/ptzzoomspeed.off ]; then echo 0; else echo 
 zs_get() { zs=''; [ ! -f "$1/zoomspeed" ] || read -r zs < "$1/zoomspeed"; }
 zs_set() { case "$zs" in 1) rm -f /mnt/mtd/oem/etc/ptzzoomspeed.off ;; 0) touch /mnt/mtd/oem/etc/ptzzoomspeed.off ;; esac; }
 
-# vision mixer in a backup or restore point: a file "mixer" = "<address or -> <live protection 1|0>".
-# Older copies do not have it: the setting stays as it is then. Not in the location profiles.
-mx_save() { m=-; [ ! -f /mnt/mtd/oem/etc/ptzswitch ] || read -r m < /mnt/mtd/oem/etc/ptzswitch; if [ -f /mnt/mtd/oem/etc/ptzlive.off ]; then echo "${m:--} 0"; else echo "${m:--} 1"; fi > "$1/mixer"; }
+# vision mixer in a backup or restore point: a file "mixer" = "<address or -> <live protection 1|0> <tally 1|0>".
+# Tally off = the address waits in ptzswitch.off, so ptzosd sees no mixer. Older copies do not have the third value (tally
+# on then) or the file: the setting stays as it is then. Not in the location profiles.
+mx_save() {
+  m=-; t=1; g=1; w=/mnt/mtd/oem/etc/ptzswitch
+  if [ -f $w ]; then read -r m < $w; elif [ -f $w.off ]; then read -r m < $w.off; t=0; fi
+  [ ! -f /mnt/mtd/oem/etc/ptzlive.off ] || g=0
+  echo "${m:--} $g $t" > "$1/mixer"
+}
 mx_set() {
-  [ -f "$1/mixer" ] || return 0; read -r m g < "$1/mixer"
-  case "$m" in -) rm -f /mnt/mtd/oem/etc/ptzswitch ;; ''|*[!0-9.]*) return 0 ;; *.*.*.*) echo "$m" > /mnt/mtd/oem/etc/ptzswitch ;; esac
+  [ -f "$1/mixer" ] || return 0; read -r m g t < "$1/mixer"; w=/mnt/mtd/oem/etc/ptzswitch
+  case "$m" in
+    -) rm -f $w $w.off ;;
+    ''|*[!0-9.]*) return 0 ;;
+    *.*.*.*) if [ "$t" = 0 ]; then echo "$m" > $w.off; rm -f $w; else echo "$m" > $w; rm -f $w.off; fi ;;
+  esac
   case "$g" in 1) rm -f /mnt/mtd/oem/etc/ptzlive.off ;; 0) touch /mnt/mtd/oem/etc/ptzlive.off ;; esac
 }
 
@@ -112,14 +125,16 @@ prof_json() {   # prof_json <pat folder> <cams file>: "cams":[{"id","ip","name",
   printf '],"moves":%s,"scenes":%s' "$(ls "$1" 2>/dev/null | grep -c -E '_[0-9]+\.rec$|_patrol[0-9]+\.txt$')" "${sc:-0}"
 }
 
-# live status from the vision mixer (written by ptzosd): L live, P preview, S standby, U no answer, empty = no mixer set up
+# live status from the vision mixer (written by ptzosd): L live, P preview, S standby, U the mixer does not have this
+# camera, empty = no mixer set up, switched off or no answer (then nothing is known). swok = 1: the mixer answers
 SWCONF=/mnt/mtd/oem/etc/ptzswitch
 tally_of() {
-  tl=''; [ -f $SWCONF ] || return 0
-  tl=U; [ -f /tmp/ptztally ] || return 0
+  tl=''; swok=0; [ -f $SWCONF ] || return 0
+  [ -f /tmp/ptztally ] || return 0
   { read -r a b; read -r u c < /proc/uptime; u=${u%%.*}
     case "$a$b" in t[0-9]*) ;; *) return 0 ;; esac
     [ $((u - b)) -le 5 ] || return 0
+    tl=U; swok=1
     while read -r a b; do
       [ "$a" = "$1" ] || continue
       case "$tl$b" in UL|UP|US|SL|SP|PL) tl=$b ;; esac
@@ -267,11 +282,18 @@ case "$QUERY_STRING" in
     # address of the vision mixer (OSEE GoStream); empty = none
     v=${QUERY_STRING#action=switcher&ip=}
     printf 'Content-Type: application/json\r\nCache-Control: no-store\r\n\r\n'
-    if [ -z "$v" ]; then rm -f $SWCONF; echo "SWITCHER removed (web)" >> /tmp/ptzkeys.log
+    if [ -z "$v" ]; then rm -f $SWCONF $SWCONF.off; echo "SWITCHER removed (web)" >> /tmp/ptzkeys.log
     else
       echo "$v" | grep -q -E '^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(\.|$)){4}$' || { printf '{"ok":false,"error":"That is not an address"}'; exit 0; }
-      echo "$v" > $SWCONF.new && mv $SWCONF.new $SWCONF; echo "SWITCHER set (web)" >> /tmp/ptzkeys.log
+      echo "$v" > $SWCONF.new && mv $SWCONF.new $SWCONF; rm -f $SWCONF.off; echo "SWITCHER set (web)" >> /tmp/ptzkeys.log
     fi
+    printf '{"ok":true}'; exit 0 ;;
+  action=tally\&on=[01])
+    # tally on / off; the mixer's address is kept
+    v=${QUERY_STRING##*=}
+    printf 'Content-Type: application/json\r\nCache-Control: no-store\r\n\r\n'
+    if [ "$v" = 1 ]; then [ ! -f $SWCONF.off ] || mv $SWCONF.off $SWCONF; else [ ! -f $SWCONF ] || mv $SWCONF $SWCONF.off; fi
+    sync; echo "TALLY $([ "$v" = 1 ] && echo on || echo off) (web)" >> /tmp/ptzkeys.log
     printf '{"ok":true}'; exit 0 ;;
   action=grid\&on=[01]|action=lensdisp\&on=[01])
     v=${QUERY_STRING##*=}
@@ -335,7 +357,7 @@ case "$QUERY_STRING" in
     body="&$(head -c "$CONTENT_LENGTH")"
     n=$(printf '%s' "$body" | sed -n 's/.*&n=\([0-9]*\).*/\1/p')
     nm=$(printf '%s' "$body" | sed -n 's/.*&name=\([^&]*\).*/\1/p' | sed 's/%[0-9A-Fa-f][0-9A-Fa-f]//g' | tr '+' ' ' | tr -cd 'A-Za-z0-9 ._-' | head -c 24)
-    st=$(printf '%s' "$body" | sed -n 's/.*&steps=\([0-9.:-]*\).*/\1/p')
+    st=$(printf '%s' "$body" | sed 's/%3[Aa]/:/g' | sed -n 's/.*&steps=\([0-9.:-]*\).*/\1/p')
     case "$n" in [1-9]|1[0-2]) ;; *) printf '{"ok":false,"error":"scene number must be 1 to 12"}'; exit 0 ;; esac
     out=''
     for t in $(printf '%s' "$st" | tr '-' ' '); do
@@ -362,7 +384,8 @@ case "$QUERY_STRING" in
     for t in ${line##*|}; do
       ip=${t%%:*}; p=${t#*:}
       tracking_on "$ip" && k=$((k+1))
-      wget -q -T 3 -O /dev/null "http://$ip/cgi-bin/ptzctrl.cgi?ptzcmd&poscall&$p" </dev/null >/dev/null 2>&1 &
+      # Quick Align: with a correction the noted position is used, else the camera's own preset
+      ( "$OSD" corrscene "$ip" "$p" || wget -q -T 3 -O /dev/null "http://$ip/cgi-bin/ptzctrl.cgi?ptzcmd&poscall&$p" ) </dev/null >/dev/null 2>&1 &
       c=$((c+1))
     done
     nm=${line#*|}; nm=${nm%%|*}
@@ -391,6 +414,74 @@ case "$QUERY_STRING" in
     else
       printf 'Status: 404 Not Found\r\nContent-Type: text/plain\r\n\r\nno picture\n'
     fi
+    exit 0 ;;
+  action=align)
+    printf 'Content-Type: application/json\r\nCache-Control: no-store\r\n\r\n{"ok":true,"now":%s,"cams":[' "$(date +%s)"
+    AL=/mnt/mtd/oem/etc/ptzalign; c1=''
+    "$OSD" camlist 2>/dev/null | while IFS='|' read -r id ip rest; do
+      [ -n "$ip" ] || continue
+      r=''; [ ! -f "$PAT/${ip}_ref.txt" ] || r=$(head -c 90 "$PAT/${ip}_ref.txt" | tr -cd '0-9.,eE+-')
+      n=''; [ ! -f "$PAT/${ip}_ref.nm" ] || n=$(head -c 40 "$PAT/${ip}_ref.nm" | esc)
+      t=0; [ -z "$r" ] || t=$(date -r "$PAT/${ip}_ref.txt" +%s 2>/dev/null || echo 0)
+      p=false; [ ! -s "$PAT/${ip}_ref.jpg" ] || p=true
+      x=0; y=0; at=0; if [ -f "$AL/$ip" ]; then read -r x y at < "$AL/$ip"; fi
+      case "$x$y$at" in ''|*[!0-9-]*) x=0; y=0; at=0 ;; esac
+      u=false; [ ! -f "$AL/$ip.prev" ] || u=true
+      printf '%s{"id":%s,"ip":"%s","ref":"%s","refname":"%s","reft":%s,"pic":%s,"x":%s,"y":%s,"at":%s,"undo":%s,"noted":%s}' "$c1" "$id" "$ip" "$r" "$n" "$t" "$p" "$x" "$y" "${at:-0}" "$u" "$(ls $PAT 2>/dev/null | grep -c "^${ip}_pos")"
+      c1=','
+    done
+    printf ']}'; exit 0 ;;
+  action=alignpos\&ip=*)
+    printf 'Content-Type: application/json\r\nCache-Control: no-store\r\n\r\n'
+    ip=${QUERY_STRING#*&ip=}; case "$ip" in ''|*[!0-9.]*) printf '{"ok":false,"error":"bad camera address"}'; exit 0 ;; esac
+    set -- $("$OSD" align pos "$ip" 2>/dev/null)
+    [ $# = 3 ] && printf '{"ok":true,"pos":[%s,%s,%s]}' "$1" "$2" "$3" || printf '{"ok":false,"error":"the camera did not answer"}'
+    exit 0 ;;
+  action=alignpic\&ip=*)
+    ip=${QUERY_STRING#*&ip=}; ip=${ip%%&*}; case "$ip" in ''|*[!0-9.]*) ip=x ;; esac
+    f="$PAT/${ip}_ref.jpg"
+    if [ -s "$f" ]; then printf 'Content-Type: image/jpeg\r\nCache-Control: no-cache\r\nContent-Length: %s\r\n\r\n' "$(wc -c < "$f")"; cat "$f"
+    else printf 'Status: 404 Not Found\r\nContent-Type: text/plain\r\n\r\nno picture\n'; fi
+    exit 0 ;;
+  action=aligngo|action=alignmove|action=alignset|action=alignref|action=alignundo|action=alignreset)
+    printf 'Content-Type: application/json\r\nCache-Control: no-store\r\n\r\n'
+    [ "$REQUEST_METHOD" = POST ] && [ "${CONTENT_LENGTH:-999}" -le 200 ] 2>/dev/null || { printf '{"ok":false,"error":"bad request"}'; exit 0; }
+    body="&$(head -c "$CONTENT_LENGTH")"; act=${QUERY_STRING#action=align}; AL=/mnt/mtd/oem/etc/ptzalign
+    ip=$(printf '%s' "$body" | sed -n 's/.*&ip=\([0-9.]*\).*/\1/p')
+    if [ $act = reset ] && [ -z "$ip" ]; then rm -f /mnt/mtd/oem/etc/ptzalign/*; sync; echo "ALIGN reset, all cameras (web)" >> /tmp/ptzkeys.log; printf '{"ok":true}'; exit 0; fi
+    [ -n "$ip" ] && "$OSD" camlist 2>/dev/null | cut -d'|' -f2 | grep -q -x -F -- "$ip" || { printf '{"ok":false,"error":"no such camera"}'; exit 0; }
+    case $act in
+      reset) rm -f "/mnt/mtd/oem/etc/ptzalign/$ip" "/mnt/mtd/oem/etc/ptzalign/$ip.prev"; sync
+        echo "ALIGN reset $ip (web)" >> /tmp/ptzkeys.log; printf '{"ok":true}'; exit 0 ;;
+      undo) [ -f "$AL/$ip.prev" ] || { printf '{"ok":false,"error":"nothing to undo"}'; exit 0; }
+        mv "$AL/$ip.prev" "$AL/$ip"; read -r x y at < "$AL/$ip"; [ "$at" != 0 ] || rm -f "/mnt/mtd/oem/etc/ptzalign/$ip"
+        sync; echo "ALIGN undone $ip (web)" >> /tmp/ptzkeys.log; printf '{"ok":true}'; exit 0 ;;
+      go|move)
+        if [ $golive = 0 ] && live_on "$ip"; then printf '%s' "$LIVEMSG"; exit 0; fi
+        if tracking_on "$ip"; then printf '{"ok":false,"error":"Tracking is on. Switch it off first."}'; exit 0; fi ;;
+    esac
+    case $act in
+      go) [ -f "$PAT/${ip}_ref.txt" ] || { printf '{"ok":false,"error":"no reference saved yet"}'; exit 0; }
+        [ ! -f /tmp/ptzplay ] || { "$OSD" playstop; sleep 1; }
+        "$OSD" align go "$ip" >/dev/null 2>&1; rc=$? ;;
+      move) x=$(printf '%s' "$body" | sed -n 's/.*&x=\(-\{0,1\}[0-9]\{1,5\}\).*/\1/p'); y=$(printf '%s' "$body" | sed -n 's/.*&y=\(-\{0,1\}[0-9]\{1,5\}\).*/\1/p')
+        "$OSD" align move "$ip" "${x:-0}" "${y:-0}" >/dev/null 2>&1; rc=$? ;;
+      set) "$OSD" align set "$ip" >/dev/null 2>&1; rc=$? ;;
+      ref) mkdir -p $PAT; T=/tmp/mgcref.$$
+        wget -q -T 4 -O $T "http://$ip/snapshot.jpg?stream=1" 2>/dev/null && [ "$(wc -c < $T)" -gt 1000 ] || { rm -f /tmp/mgcref.$$; printf '{"ok":false,"error":"no picture from the camera"}'; exit 0; }
+        "$OSD" align ref "$ip" >/dev/null 2>&1; rc=$?
+        if [ $rc = 0 ]; then
+          cp $T "$PAT/${ip}_ref.jpg.new" && mv "$PAT/${ip}_ref.jpg.new" "$PAT/${ip}_ref.jpg"
+          printf '%s' "$body" | sed -n 's/.*&name=\([^&]*\).*/\1/p' | sed 's/+/ /g; s/%20/ /g' | tr -cd 'A-Za-z0-9 ._-' | head -c 32 > "$PAT/${ip}_ref.nm"
+          sync; echo "ALIGN reference saved $ip (web)" >> /tmp/ptzkeys.log
+        fi; rm -f /tmp/mgcref.$$ ;;
+    esac
+    case $rc in
+      0) printf '{"ok":true}' ;;
+      3) printf '{"ok":false,"error":"no reference saved yet"}' ;;
+      6) printf '{"ok":false,"error":"That is too far from the reference. Turn the tripod head closer first."}' ;;
+      *) printf '{"ok":false,"error":"the camera did not answer"}' ;;
+    esac
     exit 0 ;;
   action=patterns\&ip=*|action=presets\&ip=*)
     printf 'Content-Type: application/json\r\nCache-Control: no-store\r\n\r\n'
@@ -549,6 +640,7 @@ case "$QUERY_STRING" in
     if [ -n "$act" ] && [ "$act" != "$n" ]; then prof_put "$act" "$(head -1 "$PROF/$act/name")" || { printf '{"ok":false,"error":"could not save the current profile, nothing changed"}'; exit 0; }; fi
     prof_put 0 "Before the last switch" || { printf '{"ok":false,"error":"could not save the current state, nothing changed"}'; exit 0; }
     mkdir -p $PAT; rm -f /mnt/mtd/oem/etc/ptzpat/*; cp $N/* $PAT/ 2>/dev/null
+    rm -f /mnt/mtd/oem/etc/ptzalign/*   # another place: its own reference, no correction yet
     if [ $L = 1 ]; then touch /mnt/mtd/oem/etc/ptzlens.off; else rm -f /mnt/mtd/oem/etc/ptzlens.off; fi
     if [ $G = 1 ]; then touch /mnt/mtd/oem/etc/ptzgrid.on; else rm -f /mnt/mtd/oem/etc/ptzgrid.on; fi
     zs_set
@@ -719,7 +811,8 @@ printf '{"camera":"%s","tracking":"%s","uptime":%s,"time":%s,"playing":"%s","loo
 printf '"grid":%s,"lensdisp":%s,"zoomspeed":%s,"speedpct":%s' "$(tf /mnt/mtd/oem/etc/ptzgrid.on)" "$([ -f /mnt/mtd/oem/etc/ptzlens.off ] && echo false || echo true)" \
   "$([ -f /mnt/mtd/oem/etc/ptzzoomspeed.off ] && echo false || echo true)" "$sp"
 tally_of "$ip"
-printf ',"tally":"%s","liveguard":%s,"switcher":"%s"' "$tl" "$([ -f /mnt/mtd/oem/etc/ptzlive.off ] && echo false || echo true)" "$(rd $SWCONF)"
+printf ',"tally":"%s","liveguard":%s,"switcher":"%s"' "$tl" "$([ -f /mnt/mtd/oem/etc/ptzlive.off ] && echo false || echo true)" "$(if [ -f $SWCONF ]; then rd $SWCONF; else rd $SWCONF.off; fi)"
+printf ',"tallyon":%s,"mixerok":%s' "$(tf $SWCONF)" "$([ "$swok" = 1 ] && echo true || echo false)"
 sl_get; printf ',"slowmove":%s' "$sl"
 # every camera's tracking state (written by the overlay's 2 s poll): [{"id":1,"ip":"...","t":"on|off|none"}];
 # empty when the poll has not run for 8 s

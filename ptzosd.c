@@ -1648,7 +1648,7 @@ static int tally_run(const char *outf, u32 secs)
             fails = 0;
             if (!saved) {   /* it speaks the mixer's language: keep the address if it is a new one */
                 saved = 1; ip_text(a, ip);
-                if (!secs && !streq(ip, conf)) { wr_text(SWCONF, ip, "\n", 0); for (i = 0; (conf[i] = ip[i]); i++) ; logres("SWITCHER found at a new address\n"); }
+                if (!secs && !streq(ip, conf) && exists(SWCONF) /* not switched off meanwhile */) { wr_text(SWCONF, ip, "\n", 0); for (i = 0; (conf[i] = ip[i]); i++) ; logres("SWITCHER found at a new address\n"); }
             }
             tly_text(&t, now);
             { static int lp[9]; int ch = 0; for (i = 0; i < 9; i++) { if (lp[i] != t.pgm[i]) ch = 1; lp[i] = t.pgm[i]; if (t.pgm[i] < 0) break; } if (ch) wrote = ms - 1000; }
@@ -1682,12 +1682,13 @@ static int tally_read(char *b, int max)   /* the camera lines, or 0 when there i
     b[k] = 0;
     return 1;
 }
-/* 0 no mixer set up; 'L' live, 'P' preview, 'S' standby, 'U' the mixer does not answer or does not have this camera */
+/* 0 no mixer set up, or it does not answer (no tag then: nothing is known); 'L' live, 'P' preview, 'S' standby,
+ * 'U' the mixer answers but does not have this camera */
 static int tally_of(const char *ip)
 {
     char b[SW_IN * 20 + 16]; int i = 0, k, best = 'U';
     if (!exists(SWCONF)) return 0;
-    if (!tally_read(b, sizeof(b))) return 'U';
+    if (!tally_read(b, sizeof(b))) return 0;
     while (b[i]) {
         for (k = 0; ip[k] && b[i + k] == ip[k]; k++) ;
         if (!ip[k] && b[i + k] == ' ') {   /* the same camera on two inputs: live wins */
@@ -1856,6 +1857,7 @@ static int wait_arrive_m(const char *ip, u32 port, u32 maxms, int *moved_out)   
     }
 }
 static int pat_sta_path(int n, char *p);
+static int align_shift(const char *ip, char *key, int back);
 static int pat_play(int n, const char *path)
 {
     long f = sys(SYS_open, (long)path, 0, 0, 0, 0, 0), tty, r;
@@ -1892,7 +1894,7 @@ static int pat_play(int n, const char *path)
             if (pat_sta_path(n, sp) && (sf = sys(SYS_open, (long)sp, 0, 0, 0, 0, 0)) >= 0) {
                 long r = sys(SYS_read, sf, (long)key, sizeof(key) - 1, 0, 0, 0);
                 sys(SYS_close, sf, 0, 0, 0, 0, 0);
-                if (r > 5) { key[r] = 0; ok = onvif_absmove(cip, cport, key, 0) == 0; }
+                if (r > 5) { key[r] = 0; align_shift(cip, key, 0); ok = onvif_absmove(cip, cport, key, 0) == 0; }
             }
             if (!ok) type_key_num(0x02, pat_preset(n));
         }
@@ -2061,6 +2063,7 @@ static void play_end(int n, int kind, int finished)   /* exec the Finished / Sto
  * say so. It may also simply have been there already, so the badge does not claim that the preset is empty. */
 static long log_end(void) { long f = sys(SYS_open, (long)"/tmp/ptzkeys.log", 0, 0, 0, 0, 0), r; if (f < 0) return 0; r = sys(SYS_lseek, f, 0, 2, 0, 0, 0); sys(SYS_close, f, 0, 0, 0, 0, 0); return r; }
 static int prepos_read(int p, char *key, int max);
+static int prepos_own(const char *key);
 static void preset_moved(int n)
 {
     char ip[16], a[96], b[96], num[4], *aa[4], *env[2];
@@ -2151,11 +2154,12 @@ static void prepic_take(int p, const char *cip)
     }
     sys(SYS_exit, 0, 0, 0, 0, 0, 0);
 }
-static void prepos_learn(int p, const char *cip, u32 cport)   /* note where the camera is now as preset p */
-{
-    char q[72], key[96];
+static void prepos_learn(int p, const char *cip, u32 cport, int saved)   /* note where the camera is now as preset p */
+{   /* saved: SET PRESET was just used (see "Quick Align"); else the camera went to its own preset p */
+    char q[72], key[128];
     long f;
-    if (!prepos_path(p, q) || onvif_pos(cip, cport, key, sizeof(key))) return;
+    if (!prepos_path(p, q) || onvif_pos(cip, cport, key, 96)) return;
+    if (saved && align_shift(cip, key, 1)) { int k = slen(key); key[k++] = 'a'; key[k] = 0; }
     sys(SYS_mkdir, (long)PAT_DIR, 0755, 0, 0, 0, 0);
     f = sys(SYS_open, (long)q, 01 | 0100 | 01000, 0644, 0, 0, 0);
     if (f >= 0) { sys(SYS_write, f, (long)key, slen(key), 0, 0, 0); sys(SYS_close, f, 0, 0, 0, 0, 0); }
@@ -2200,6 +2204,114 @@ static int prepos_read(int p, char *key, int max)   /* 1 = known */
     key[r] = 0;
     return 1;
 }
+/* ---- Quick Align (web page): correction for a camera that was set up slightly turned ----
+ * Reference: PAT_DIR/<ip>_ref.txt = "pan,tilt,zoom," of a fixed mark in the hall, with a picture. Correction: ALIGN_DIR/<ip> =
+ * "<pan> <tilt> <time>", 1/100000 of the ONVIF range: where the mark is found today minus the reference, never added up.
+ * All noted positions (presets, pattern starts, reference) stay in the reference frame; they are shifted when used and
+ * shifted back when noted. The camera's own presets cannot be shifted, so with a correction the noted position is used
+ * instead of CALL PRESET. A preset saved while a correction is on is stored shifted in the camera: its note gets an "a" at
+ * the end and is always used, also without a correction, until presetrestore writes the camera's copy anew. */
+#define SLOWRUN "/tmp/ptzslowrun"             /* exists while one runs (with PAT_PLAY, so any key stops it) */
+#define SLOWBY "/tmp/ptzslowby"               /* from the hook: 'm' = CALL HOME took over */
+static long now_s(void);
+#define ALIGN_DIR "/mnt/mtd/oem/etc/ptzalign"
+/* 1.0 of the position is about 175 degrees of pan but only about 28 of tilt: limits of about 17 and 11 degrees */
+#define ALIGN_LIM(i) ((i) ? 40000 : 10000)   /* larger differences are a mistake (another mark, or the camera was turned the wrong way) */
+static int fmt5(int v, char *b)   /* 1/100000 -> "-0.01230" */
+{
+    int k = 0, i; char t[12];
+    if (v < 0) { b[k++] = '-'; v = -v; }
+    utoa((u32)v + 1000000, t);   /* 1dddddd: one digit before, five after the point */
+    b[k++] = t[1]; b[k++] = '.'; for (i = 2; i < 7; i++) b[k++] = t[i];
+    b[k] = 0;
+    return k;
+}
+static int align_get(const char *ip, int *off)   /* 1 = a correction that is not zero */
+{
+    char p[64], b[48]; int k = 0, i = 0, j; const char *d = ALIGN_DIR "/";
+    while (*d) p[k++] = *d++;
+    for (j = 0; ip[j] && j < 15; j++) p[k++] = ip[j];
+    p[k] = 0; off[0] = off[1] = 0;
+    if (rd_text(p, b, sizeof(b)) < 3) return 0;
+    for (j = 0; j < 2; j++) {
+        int neg = b[i] == '-', v = 0;
+        if (neg) i++;
+        while (b[i] >= '0' && b[i] <= '9' && v < 1000000) v = v * 10 + (b[i++] - '0');
+        if (b[i] != ' ') { off[0] = off[1] = 0; return 0; }
+        i++;
+        if (v > ALIGN_LIM(j)) { off[0] = off[1] = 0; return 0; }
+        off[j] = neg ? -v : v;
+    }
+    return off[0] || off[1];
+}
+static void key_add(char *key, int dx, int dy)   /* key: at least 128 bytes when it can grow; keeps the zoom as it is */
+{
+    const char *c = key; char z[40]; int p = dec5(&c), t = dec5(&c), k = 0, i;
+    while (c[k] && k < 39) { z[k] = c[k]; k++; }
+    z[k] = 0;
+    p += dx; t += dy;
+    p = p > 100000 ? 100000 : p < -100000 ? -100000 : p; t = t > 100000 ? 100000 : t < -100000 ? -100000 : t;
+    k = fmt5(p, key); key[k++] = ','; k += fmt5(t, key + k); key[k++] = ',';
+    for (i = 0; z[i]; i++) key[k++] = z[i];
+    key[k] = 0;
+}
+static int align_shift(const char *ip, char *key, int back)   /* 1 = shifted */
+{
+    int o[2];
+    if (!align_get(ip, o)) return 0;
+    key_add(key, back ? -o[0] : o[0], back ? -o[1] : o[1]);
+    return 1;
+}
+static int prepos_own(const char *key) { int k = slen(key); while (k && (key[k - 1] == '\n' || key[k - 1] == ' ')) k--; return k && key[k - 1] == 'a'; }
+/* where to send the selected camera for preset p today (key: 128 bytes). 0 = not known, 1 = known, but CALL PRESET goes to
+ * the same place, 2 = only this position is right */
+static int prepos_go(int p, char *key)
+{
+    char ip[17]; int own, sh;
+    if (!cur_ip(ip) || !prepos_read(p, key, 96)) return 0;
+    own = prepos_own(key); sh = align_shift(ip, key, 0);
+    return own || sh ? 2 : 1;
+}
+/* go there at full speed. Like a slow move it owns PAT_PLAY, so any key or the joystick stops it: the camera itself would
+ * not listen to the joystick until it has arrived */
+static int corr_move(const char *key)
+{
+    char cip[16], now[96], last[96], pid[12]; u32 port, t0, still; long f; int m, done = 0, n;
+    if (!cam_onvif(cip, &port)) return 2;
+    m = (int)mypid_s(pid);
+    f = sys(SYS_open, (long)PAT_PLAY ".new", 01 | 0100 | 01000, 0644, 0, 0, 0);
+    if (f < 0) return 3;
+    sys(SYS_write, f, (long)pid, m, 0, 0, 0); sys(SYS_close, f, 0, 0, 0, 0, 0);
+    sys(SYS_unlink, (long)PAT_PLAYT, 0, 0, 0, 0, 0); sys(SYS_unlink, (long)SLOWBY, 0, 0, 0, 0, 0);
+    wr_text(SLOWRUN, pid, 0, 0);
+    sys(SYS_rename, (long)PAT_PLAY ".new", (long)PAT_PLAY, 0, 0, 0, 0);
+    last[0] = 0; t0 = still = now_ms();
+    if (onvif_absmove(cip, port, key, 0)) done = -1;
+    while (!done) {
+        for (n = 0; n < 6 && still_mine(); n++) msleep(20);
+        if (n < 6) break;
+        if (onvif_pos(cip, port, now, sizeof(now))) { if (now_ms() - t0 > 6000) done = 1; continue; }
+        if (!keyeq(now, last)) { int i; for (i = 0; now[i]; i++) last[i] = now[i]; last[i] = 0; still = now_ms(); }
+        if (now_ms() - still >= 600 && now_ms() - t0 >= 1200) done = 1;
+        if (now_ms() - t0 > 20000) done = 1;
+    }
+    if (!done) {   /* stopped: hold still, unless something else moves the camera now */
+        char by[4]; by[0] = 0; rd_text(SLOWBY, by, sizeof(by));
+        if (by[0] != 'm' && !exists(PAT_PLAY)) cam_halt(cip, port);
+    }
+    if (still_mine()) sys(SYS_unlink, (long)PAT_PLAY, 0, 0, 0, 0, 0);
+    { char r[12]; if (rd_text(SLOWRUN, r, sizeof(r)) > 0 && streq(r, pid)) sys(SYS_unlink, (long)SLOWRUN, 0, 0, 0, 0, 0); }
+    logres(done < 0 ? "    camera did not answer\n" : done ? "    aligned position reached\n" : "    aligned move stopped\n");
+    return done < 0 ? 4 : 0;
+}
+static void slow_halt(void);
+static int corr_go(int p)   /* 1 = preset p needed its noted position and was sent there; 0 = recall it the usual way */
+{
+    char key[128];
+    if (prepos_go(p, key) != 2) return 0;
+    slow_halt();
+    return corr_move(key) == 0;
+}
 /* ---- slow move to a preset (number key held in preset mode) ----
  * Pan and tilt: one ONVIF AbsoluteMove at a chosen speed (far smoother than many small steps); the camera has only a few
  * speeds, so each axis runs at the two nearest ones, the faster first. It ignores the zoom speed there, so the zoom runs
@@ -2207,8 +2319,6 @@ static int prepos_read(int p, char *key, int max)   /* 1 = known */
  * slowest tilt is quick too: on long moves they arrive first. Speeds measured on the VX630A, per second:
  * pan and tilt in 1/100000 of the ONVIF range, zoom in VISCA units (16384 = full tele). */
 #define SLOWCONF "/mnt/mtd/oem/etc/ptzslow"   /* seconds; 0 = off */
-#define SLOWRUN "/tmp/ptzslowrun"             /* exists while one runs (with PAT_PLAY, so any key stops it) */
-#define SLOWBY "/tmp/ptzslowby"               /* from the hook: 'm' = CALL HOME took over */
 #define PRE_MS 600
 static const u32 pan_v[18] = { 630, 930, 1330, 1800, 2490, 3400, 4500, 5880, 7300, 9100, 10900, 13000, 15400, 17600, 20300, 23400, 26800, 29000 };
 static const u32 tilt_v[10] = { 4100, 4860, 6350, 8430, 11300, 16000, 22000, 28300, 34000, 42000 };
@@ -2380,8 +2490,9 @@ static int patrol_play(int n, const char *path)
             if (!still_mine()) break;
             patrol_prog(before[i], total, i, cnt);
             {   /* move speed: glide to the learnt position; else (normal, or not learnt yet) CALL PRESET p */
-                char key[96];
-                int glide = speeds[i] && prepos_read(steps[i], key, sizeof(key)) && onvif_absmove(cip, cport, key, move_speed[speeds[i]]) == 0;
+                char key[128];
+                int kn = prepos_go(steps[i], key);   /* 2: the camera's own preset is not right today (Quick Align) */
+                int glide = (kn == 2 || (speeds[i] && kn)) && onvif_absmove(cip, cport, key, move_speed[speeds[i]]) == 0;
                 if (!glide) type_key_num(0x02, steps[i]);
                 int travelled = 0;
                 if (!wait_arrive_m(cip, cport, glide ? 120000 : 15000, &travelled)) {   /* travel: until it stops */
@@ -2389,7 +2500,7 @@ static int patrol_play(int n, const char *path)
                     if (glide && by[0] != 'm') cam_halt(cip, cport);
                     break;
                 }
-                if (!glide && travelled) prepos_learn(steps[i], cip, cport);   /* exact position, for slow moves; only
+                if (!glide && travelled) prepos_learn(steps[i], cip, cport, 0);   /* exact position, for slow moves; only
                                                          * after a real trip (a lost key press must not teach the wrong spot) */
             }
             t0 = patrol_prog(before[i], total, i, cnt);
@@ -2405,6 +2516,73 @@ static int patrol_play(int n, const char *path)
     } else { msleep(300); replaced = exists(PAT_PLAY); }
     if (!replaced) { sys(SYS_unlink, (long)PAT_PLAYT, 0, 0, 0, 0, 0); play_end(n, 1, finished); }
     return 0;
+}
+static int corr_scene(const char *ip, int p)   /* scene: camera ip to preset p; 1 = done here (Quick Align), 0 = use the camera's preset */
+{
+    char sel[17], cip[16], key[128]; u32 port; int mine = cur_ip(sel) && streq(sel, ip);
+    force_ip = ip;
+    if (prepos_go(p, key) != 2) return 0;
+    if (mine) return corr_move(key) == 0;   /* the joystick can stop it */
+    return cam_onvif(cip, &port) && onvif_absmove(cip, port, key, 0) == 0;
+}
+/* web page: align pos|go|set|ref <ip>, align move <ip> <pan> <tilt> (1/100000). pos prints "pan tilt zoom" */
+static int align_cmd(int argc, char **argv)
+{
+    char cip[16], key[128], ref[96], path[72], out1[64], num[12]; u32 port; int i, k = 0, v[3]; const char *c, *d;
+    if (argc < 4 || slen(argv[3]) > 15 || ipv4(argv[3]) < 0) return 2;
+    force_ip = argv[3];
+    if (!cam_onvif(cip, &port)) return 2;
+    d = PAT_DIR "/"; while (*d) path[k++] = *d++;
+    for (i = 0; cip[i]; i++) path[k++] = cip[i];
+    d = "_ref.txt"; while (*d) path[k++] = *d++; path[k] = 0;
+    if (streq(argv[2], "go")) {
+        if (rd_text(path, ref, sizeof(ref)) < 6) return 3;
+        return onvif_absmove(cip, port, ref, 0) ? 4 : 0;
+    }
+    if (onvif_pos(cip, port, key, 96)) return 4;
+    if (streq(argv[2], "ref") || streq(argv[2], "set"))   /* the last small step may still be under way */
+        for (i = 0; i < 12; i++) {
+            char k2[96]; int j;
+            msleep(250);
+            if (onvif_pos(cip, port, k2, sizeof(k2))) return 4;
+            if (keyeq(k2, key)) break;
+            for (j = 0; k2[j]; j++) key[j] = k2[j]; key[j] = 0;
+        }
+    if (streq(argv[2], "pos")) {
+        c = key; k = 0;
+        for (i = 0; i < 3; i++) { int x = dec5(&c); if (x < 0) { out1[k++] = '-'; x = -x; } k += utoa((u32)x, out1 + k); out1[k++] = i < 2 ? ' ' : '\n'; }
+        out1[k] = 0; out(out1); return 0;
+    }
+    if (streq(argv[2], "ref")) {
+        align_shift(cip, key, 1);
+        sys(SYS_mkdir, (long)PAT_DIR, 0755, 0, 0, 0, 0);
+        wr_text(path, key, 0, 0);
+        return exists(path) ? 0 : 5;
+    }
+    if (streq(argv[2], "move") && argc > 5) {
+        for (i = 0; i < 2; i++) { const char *a = argv[4 + i]; int neg = *a == '-'; v[i] = (int)parse_u(a + neg, 5); if (v[i] > (i ? 20000 : 5000)) v[i] = i ? 20000 : 5000; if (neg) v[i] = -v[i]; }
+        key_add(key, v[0], v[1]);
+        return onvif_absmove(cip, port, key, 0) ? 4 : 0;
+    }
+    if (streq(argv[2], "set")) {   /* the camera shows the mark as in the picture: today's correction */
+        if (rd_text(path, ref, sizeof(ref)) < 6) return 3;
+        c = key; d = ref; v[0] = dec5(&c) - dec5(&d); v[1] = dec5(&c) - dec5(&d);
+        for (i = 0; i < 2; i++) if (v[i] > ALIGN_LIM(i) || v[i] < -ALIGN_LIM(i)) return 6;
+        k = 0;
+        for (i = 0; i < 2; i++) { int x = v[i]; if (x < 0) { out1[k++] = '-'; x = -x; } k += utoa((u32)x, out1 + k); out1[k++] = ' '; }
+        out1[k] = 0; num[utoa((u32)now_s(), num)] = 0;
+        k = 0; d = ALIGN_DIR "/"; while (*d) path[k++] = *d++;
+        path[k - 1] = 0; sys(SYS_mkdir, (long)path, 0755, 0, 0, 0, 0); path[k - 1] = '/';
+        for (i = 0; cip[i]; i++) path[k++] = cip[i];
+        path[k] = 0;
+        { char prev[72]; for (i = 0; path[i]; i++) prev[i] = path[i]; d = ".prev"; while (*d) prev[i++] = *d++; prev[i] = 0;
+          if (exists(path)) file_copy(path, prev); else wr_text(prev, "0 0 0\n", 0, 0); }
+        wr_text(path, out1, num, "\n");
+        sys(36 /* SYS_sync */, 0, 0, 0, 0, 0, 0);
+        logres("ALIGN "); logres(cip); logres(": "); logres(out1); logres("\n");
+        out(out1); return 0;
+    }
+    return 2;
 }
 static int patrol_save(int n)
 {
@@ -2708,7 +2886,7 @@ static void name_text(int fi, const char *t, int x, int yb, u32 c, int track)
  * key[0] = camera number '1'..'9' (else no tile), then the name, then maybe "  -  " and a state
  * ("Connecting", "Reconnecting": grey; warn: "No connection" on a red tag). */
 static int fb_differs(const u32 *want, int bw, int bh, int sx, int sy);
-static int name_tag;   /* tally: L P S U, 0 = none */
+static int name_tag;   /* tally: L P S U, M = the mixer does not answer, 0 = none */
 static void name_render(const char *key, int warn)
 {
     char nm[48], d[2];
@@ -2720,8 +2898,8 @@ static void name_render(const char *key, int warn)
     }
     nm[k] = 0;
     if (*st) tag = 0;
-    if (tag) st = tag == 'L' ? "LIVE" : tag == 'P' ? "PREVIEW" : tag == 'S' ? "STANDBY" : "NO TALLY";
-    sw = tag ? twidth(F_MED, st, 1) + 20 : *st ? twidth(F_SML, st, 0) + (warn ? 18 : 8) : 0;
+    if (tag) st = tag == 'L' ? "LIVE" : tag == 'P' ? "PREVIEW" : tag == 'S' ? "STANDBY" : tag == 'M' ? "MIXER OFFLINE" : "NO TALLY";
+    sw = tag == 'M' ? twidth(F_SML, st, 1) + 20 : tag ? twidth(F_MED, st, 1) + 20 : *st ? twidth(F_SML, st, 0) + (warn ? 18 : 8) : 0;
     for (;;) {   /* a very long name is cut so the panel fits */
         tw = twidth(F_MED, nm, tr);
         pw = tx + tw + (sw ? 10 + sw + 8 : 16);
@@ -2739,6 +2917,11 @@ static void name_render(const char *key, int warn)
     name_text(F_MED, nm, 24 + tx, 37, 0xffffffff, tr);
     if (sw) {
         x = 24 + tx + tw + 10;
+        if (tag == 'M') {   /* about the mixer, not the camera: smaller and quieter than the camera's own tags */
+            ob_rbox(nbuf, NSW, NSH, x, 10, sw, 36, 8, 0xff44484f);
+            name_text(F_SML, st, x + 10, 35, 0xffd5dae0, 1);
+            return;
+        }
         if (tag) {
             ob_rbox(nbuf, NSW, NSH, x, 10, sw, 36, 8, tag == 'L' ? 0xffd62f2f : tag == 'P' ? 0xff2e9e4f : tag == 'S' ? 0xff6a6e78 : 0xfff2b21c);
             name_text(F_MED, st, x + 10, 37, tag == 'U' ? 0xff1e1e1e : 0xffffffff, 1);
@@ -4046,7 +4229,10 @@ static void dot_daemon(u32 xres, u32 yoff, u32 gyres)
         }
         {   /* live on the vision mixer? red frame, and the flag for the button hook */
             static int flag = -1; char sip[17]; int l;
+            static u32 okt; u32 nw = now_ms();
             tal = cur_ip(sip) ? tally_of(sip) : 0;
+            if (tal || !okt || !exists(SWCONF)) okt = nw;
+            else if (nw - okt >= 10000) tal = 'M';   /* a mixer is set up, but silent for a while (it also needs a moment after a start) */
             l = tal == 'L' && !exists(LIVEOFF);
             live_now = l;
             if (l != flag) {
@@ -4520,7 +4706,7 @@ static void take_over(void)
 int cmain(int argc, char **argv)
 {
     u32 var[40], fix[17];
-    int prewatch = 0; static char prekey[96];
+    int prewatch = 0; static char prekey[128];
     int fd, i, on, fail = 0, pid = 0, done = 1, holdwatch = 0, patwatch = 0, homewatch = 0, profwatch = 0;
     long playpid = 0;
     int playseen = 0;
@@ -4736,6 +4922,7 @@ int cmain(int argc, char **argv)
                         if (c == 0) {
                             char *wa[8], *env[2];
                             if (sys(SYS_fork, 0, 0, 0, 0, 0, 0) != 0) sys(SYS_exit, 0, 0, 0, 0, 0, 0);
+                            if (corr_scene(ip, pr)) sys(SYS_exit, 0, 0, 0, 0, 0, 0);
                             wa[0] = (char *)"wget"; wa[1] = (char *)"-q"; wa[2] = (char *)"-T"; wa[3] = (char *)"3";
                             wa[4] = (char *)"-O"; wa[5] = (char *)"/dev/null"; wa[6] = url; wa[7] = 0;
                             env[0] = (char *)"PATH=/bin:/sbin:/usr/bin:/usr/sbin"; env[1] = 0;
@@ -4823,13 +5010,15 @@ int cmain(int argc, char **argv)
             if (own && callkind == 2 && !pat_has_sta(n)) { nosta = 1; logres(" (no start position)"); }
             logres(notset ? " is not set\n" : own ? " (recorded)\n" : trkwarn ? " (tracking is on)\n" : "\n");
             /* preset mode, number key: tap = normal, held = slow move; decided below while the badge shows */
-            if (!callkind && !trkwarn && argc <= 5 && exists(PAT_HOLD) && slow_secs() && prepos_read(n, prekey, sizeof(prekey))) prewatch = 1;
+            if (!callkind && !trkwarn && argc <= 5 && exists(PAT_HOLD) && slow_secs() && prepos_go(n, prekey)) prewatch = 1;
             c = notset || prewatch ? 0x7fffffff : sys(SYS_fork, 0, 0, 0, 0, 0, 0);   /* not set: nothing to play */
             if (c > 0 && !notset && !prewatch) playpid = c;
             if (c == 0) {
                 if (own) { sys(SYS_setsid, 0, 0, 0, 0, 0, 0); sys(SYS_exit, callkind == 1 ? patrol_play(n, pp) : pat_play(n, pp), 0, 0, 0, 0, 0); }
                 {
-                    int rc = type_preset(n, (unsigned char)hexbyte(argv[3]), argc > 4 ? (unsigned char)hexbyte(argv[4]) : 0);
+                    int rc;
+                    if (!callkind && !trkwarn) { sys(SYS_setsid, 0, 0, 0, 0, 0, 0); if (corr_go(n)) sys(SYS_exit, 0, 0, 0, 0, 0, 0); }
+                    rc = type_preset(n, (unsigned char)hexbyte(argv[3]), argc > 4 ? (unsigned char)hexbyte(argv[4]) : 0);
                     if (!rc && !callkind && !trkwarn) preset_moved(n);
                     sys(SYS_exit, rc, 0, 0, 0, 0, 0);
                 }
@@ -4972,11 +5161,17 @@ int cmain(int argc, char **argv)
         callkind = r ? 5 : 4; presetnum = n; camnum = 0;
         ms = nosta ? 4000 : 1500;
     }
+    if (streq(argv[1], "align")) return align_cmd(argc, argv);
+    if (streq(argv[1], "corrscene") && argc > 3) {   /* web page scenes; 1 = the camera's own preset is right */
+        if (slen(argv[2]) > 15 || ipv4(argv[2]) < 0) return 2;
+        return corr_scene(argv[2], (int)parse_u(argv[3], 3)) ? 0 : 1;
+    }
     if (streq(argv[1], "goto") && argc > 2) {   /* web page: CALL PRESET n on the selected camera */
         int n = (int)parse_u(argv[2], 3);
         if (n < 1 || n > 255) return 2;
         slow_halt();
         logres("PRESET "); logres(argv[2]); logres(" (web)\n");
+        if (!sel_tracking() && corr_go(n)) return 0;
         return type_key_num(0x02, n);
     }
     if (streq(argv[1], "playstop")) {   /* web page: stop a playing patrol / pattern (like any key) */
@@ -4991,7 +5186,7 @@ int cmain(int argc, char **argv)
         char cip[16], st[64], path[48]; u32 cport;
         static char pend[256];
         if (a < 1 || b > 255 || a > b || !cam_onvif(cip, &cport)) return 2;
-        for (p = a; p <= b; p++) pend[p] = 1;
+        for (p = a; p <= b; p++) { char k9[96]; pend[p] = !(prepos_read(p, k9, sizeof(k9)) && prepos_own(k9)); }   /* the camera's own copy is shifted there */
         for (pass = 0; pass < 2; pass++)
             for (p = a; p <= b; p++) {
                 int moved = 0;
@@ -5002,7 +5197,7 @@ int cmain(int argc, char **argv)
                 k = 0; { const char *t = "/cgi-bin/ptzctrl.cgi?ptzcmd&poscall&"; while (*t) path[k++] = *t++; } k += utoa((u32)p, path + k); path[k] = 0;
                 { static char rep[600]; http_req(0, cip, 80, path, "", "", rep, sizeof(rep)); }
                 if (!wait_arrive_free(cip, cport, 15000, &moved)) break;
-                if (moved) { prepos_learn(p, cip, cport); pend[p] = 0; got++; }
+                if (moved) { prepos_learn(p, cip, cport, 0); pend[p] = 0; got++; }
             }
         k = 0; { const char *t = "done "; while (*t) st[k++] = *t++; } k += utoa((u32)got, st + k); st[k++] = '\n'; st[k] = 0;
         { long f = sys(SYS_open, (long)"/tmp/ptzlearn.state", 01 | 0100 | 01000, 0644, 0, 0, 0); if (f >= 0) { sys(SYS_write, f, (long)st, k, 0, 0, 0); sys(SYS_close, f, 0, 0, 0, 0, 0); } }
@@ -5039,7 +5234,14 @@ int cmain(int argc, char **argv)
             msleep(300);
             if (onvif_pos(cip, cport, now, sizeof(now)) || !pos_near(key, now)) { bad++; continue; }   /* not there: keep the camera's preset */
             k = 0; { const char *w = "/cgi-bin/ptzctrl.cgi?ptzcmd&posset&"; while (*w) path[k++] = *w++; } k += utoa((u32)q, path + k); path[k] = 0;
-            if (http_req(0, cip, 80, path, "", "", rep, sizeof(rep)) > 12 && rep[9] == '2') got++; else bad++;
+            if (http_req(0, cip, 80, path, "", "", rep, sizeof(rep)) > 12 && rep[9] == '2') {
+                got++;
+                if (q == p && prepos_own(key)) {   /* the camera's own copy is right again */
+                    char pp[72]; for (k = slen(key); k && key[k - 1] != 'a'; k--) ;
+                    if (k) key[k - 1] = 0;
+                    if (prepos_path(p, pp)) wr_text(pp, key, 0, 0);
+                }
+            } else bad++;
         }
         k = utoa((u32)got, path); path[k++] = ' '; k += utoa((u32)bad, path + k); path[k++] = '\n'; path[k] = 0;
         out(path);
@@ -5052,7 +5254,7 @@ int cmain(int argc, char **argv)
         char cip[16]; u32 cport;
         if (n < 1 || n > 255 || !cam_onvif(cip, &cport)) return 2;
         msleep(700);
-        prepos_learn(n, cip, cport);
+        prepos_learn(n, cip, cport, 1);
         return 0;
     }
     if ((streq(argv[1], "patstart") || streq(argv[1], "patsave")) && argc > 2) {
@@ -5064,9 +5266,10 @@ int cmain(int argc, char **argv)
             logres("PATTERN "); logres(argv[2]); logres(" record start\n");
             c = sys(SYS_fork, 0, 0, 0, 0, 0, 0);
             if (c == 0) {   /* note where the camera is: the pattern's start point (kept by patsave) */
-                char cip[16], key[96]; u32 cport; long f;
+                char cip[16], key[128]; u32 cport; long f;
                 sys(SYS_unlink, (long)PAT_STA_TMP, 0, 0, 0, 0, 0);
-                if (!cam_onvif(cip, &cport) || onvif_pos(cip, cport, key, sizeof(key))) sys(SYS_exit, 1, 0, 0, 0, 0, 0);
+                if (!cam_onvif(cip, &cport) || onvif_pos(cip, cport, key, 96)) sys(SYS_exit, 1, 0, 0, 0, 0, 0);
+                align_shift(cip, key, 1);
                 f = sys(SYS_open, (long)PAT_STA_TMP, 01 | 0100 | 01000, 0644, 0, 0, 0);
                 if (f >= 0) { sys(SYS_write, f, (long)key, slen(key), 0, 0, 0); sys(SYS_close, f, 0, 0, 0, 0, 0); }
                 sys(SYS_exit, 0, 0, 0, 0, 0, 0);
@@ -5281,7 +5484,8 @@ int cmain(int argc, char **argv)
                     sys(SYS_setsid, 0, 0, 0, 0, 0, 0);
                     if (slow) rc = slow_play(presetnum, prekey, slow_secs() * 1000);
                     if (slow && rc) logres("    camera did not answer, normal move\n");
-                    if (!slow || rc) rc = type_preset(presetnum, (unsigned char)hexbyte(argv[3]), argc > 4 ? (unsigned char)hexbyte(argv[4]) : 0);
+                    if ((!slow || rc) && corr_go(presetnum)) rc = 0;
+                    else if (!slow || rc) rc = type_preset(presetnum, (unsigned char)hexbyte(argv[3]), argc > 4 ? (unsigned char)hexbyte(argv[4]) : 0);
                     sys(SYS_exit, rc, 0, 0, 0, 0, 0);
                 }
                 if (until < t + 1500) until = t + 1500;
