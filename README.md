@@ -14,7 +14,7 @@ controller on a trusted network only.
 - Export your settings on the controller's own web page, and have the manufacturer's official v0.1.9 firmware file at hand: it is the way back if something goes wrong.
 - The controller restarts, so don't do this just before an event.
 - You need a Mac with Python 3, on the same network as the controller.
-- Download `ptz-controller-addons-v1.1.9.zip` from the [latest release](https://github.com/zacstudios/ptz-controller/releases/latest) and unzip it. If macOS blocks a `.command` file: System Settings > Privacy & Security > **Open Anyway**.
+- Download `ptz-controller-addons-v1.1.10.zip` from the [latest release](https://github.com/zacstudios/ptz-controller/releases/latest) and unzip it. If macOS blocks a `.command` file: System Settings > Privacy & Security > **Open Anyway**.
 
 **Way A: install from the Mac**
 1. Right-click **Check PTZ Controller.command** and choose **Open**.
@@ -891,7 +891,7 @@ For cameras that are packed away and set up again slightly turned. Live tab > **
 - Once per camera, with the presets right: point it at something fixed, **Save Reference…** (`ptzpat/<ip>_ref.txt|jpg|nm`: position, picture, name; part of profiles and backups).
 - Each time: **Start Quick Align** (goes to the reference), match the pictures (Overlay / Side by Side / Blink) by hand and with the arrows or joystick, **Apply Correction**. The difference is always measured from the reference, never added to the last one. **Undo** goes one step back, **Reset All Cameras** clears it.
 - `etc/ptzalign/<ip>` = `<pan> <tilt> <time>` in 1/100000; `<ip>.prev` for undo. Survives a restart; cleared when a location profile is loaded; not in backups.
-- Used for preset keys, slow moves, scenes, patrols and the start of patterns, always from the noted position (`_posN.txt`). A preset without a noted position goes to the camera's own preset, uncorrected. The camera's presets are never changed. CALL HOME is not corrected.
+- Used for preset keys, slow moves, scenes, patrols and the start of patterns, always from the noted position (`_posN.txt`). A preset without a noted position goes to the camera's own preset, uncorrected. The camera's presets are never changed. CALL HOME: see "home and the camera's limits" below.
 - SET PRESET while a correction is on: the camera stores its own (shifted) position, the noted one is shifted back and marked `a`, so the noted position is used from then on.
 - Measured on a VX630A: more pan = right, more tilt = up; 1.0 is about 175 degrees of pan, 28 of tilt (tilt scale about 15 % different above and below level). Largest correction about 17 degrees sideways, 11 up or down. It corrects a turn, not a camera that stands in another place.
 - `ptzosd align pos|go|set|ref <ip>`, `align move <ip> <dpan> <dtilt>`, `corrscene <ip> <preset>`.
@@ -902,3 +902,17 @@ The live preview shows the controller's grid while Grid Lines is on; the Quick A
 Fixed: saving a scene on the web page failed with "bad preset" (the browser sends `:` as `%3A`).
 
 Undo: `bin/ptzosd.bak-align`, `etc/bak-align/`.
+
+## Quick Align: home and the camera's limits (2026-12-23)
+
+- **CALL HOME** is corrected too. SET HOME (held 1 s) notes the position as `ptzpat/<ip>_home.txt`. While it is needed (`/tmp/ptzhomefix`, made by the overlay) the button hook hides CALL HOME from the screen program and `ptzosd homelive` sends the camera there. Without a noted home: the camera's own home, as before.
+- **Limits:** measured on a VX630A, pan and tilt end at 0.994 of the range; the camera stops there by itself, holds still and reverses at once, by position command and by joystick. A preset past the limit stops at it. A pattern loses the part past the limit, so the rest of it is shifted.
+- A pattern played to its end notes how far it swings (`ptzpat/<ip>_<n>.ext`). The Quick Align page names the presets, home and patterns that a correction would push past the limit: while aligning, before applying, and in the list. A pattern that was never played to its end cannot be checked; the page says so.
+
+Undo: `libptzkeys-qt.so.5` and `ptzosd` from before are in `etc/bak-home/`.
+
+## Tally light on the cameras: red on air, green in preview (2026-12-23)
+
+The cameras' own tally light stayed off with the GoStream (`get_tally_status` said Off while the camera was on air; its `tallymode` reads `redclosegreenclose`, meaning not confirmed). So the overlay sends it: `light_run`, a process of its own, follows `/tmp/ptztally` and sends VISCA `81 01 7E 01 0A 00 02 FF` (red, on air), `.. 01 FF` (green, preview) or `.. 03 FF` (off) to the cameras in the controller's list, on a change and every 10 s while lit. The light goes off when the mixer does not answer. Switch: web page, Live Protection group, "Camera Lights" (`etc/ptzlight.off`, in backups as the fourth value of `mixer`). If the controller loses power, a lit camera stays lit until the controller is back.
+
+Undo: `etc/bak-light/` (ptzosd, mgc.cgi, index.html).

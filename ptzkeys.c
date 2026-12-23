@@ -519,6 +519,7 @@ static int prl_key(int key, int digit)
 /* Joystick speed scaled by zoom: ptzosd's lens poller writes /tmp/ptzspeed (100 at wide .. 30 at full tele,
  * 100 if switched off). Pan speed is the high nibble of the speed byte, tilt the low nibble (seen in
  * recorded frames: left 10..50, up 01..03). Read at most every 0.3 s. */
+#define HOME_FIX "/tmp/ptzhomefix"   /* made by ptzosd while CALL HOME must go to the corrected position (Quick Align) */
 #define LIVE_FILE "/tmp/ptzlive"   /* made by ptzosd while the selected camera is live */
 static int speed_pct = 100;
 static unsigned int speed_t;
@@ -694,7 +695,7 @@ static int feed(unsigned char c)
                 load_map();
                 digit = key_digit(key);
                 if (digit == 0) digit = 10;   /* 0 key = preset 10 */
-                if (key == 0x1a && is_there(PAT_PLAY) && !is_there(LIVE_FILE)) slow_by("m");   /* CALL HOME takes over */
+                if (key == 0x1a && is_there(PAT_PLAY) && !is_there(LIVE_FILE) && !is_there(HOME_FIX)) slow_by("m");   /* CALL HOME takes over */
                 unlink(PAT_PLAY);   /* any key stops a playing pattern */
                 if (!pat_state && !prl_state && is_there(PROF_MODE)) {   /* the profile list is open */
                     if (digit > 0 || key == 0x26 || key == 0x03 || key == 0x1e) {
@@ -713,7 +714,7 @@ static int feed(unsigned char c)
                     key_down[key] = 1; blocked[key] = 1;
                     return key | 0x100;
                 }
-                if (key == 0x1a && !pat_state && !prl_state && is_there(LIVE_FILE)) {   /* CALL HOME on a live camera: ptzosd asks first */
+                if (key == 0x1a && !pat_state && !prl_state && (is_there(LIVE_FILE) || is_there(HOME_FIX))) {   /* live: ptzosd asks first; aligned: ptzosd moves the camera */
                     if (call_mode) set_call_mode(0);
                     if (cam_entry >= 0) corner_end();
                     set_entry = -1; cam_entry = -1;

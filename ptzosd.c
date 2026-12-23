@@ -1378,6 +1378,7 @@ static int lens_poll(void)
  * TALLYF: "t <uptime>", then "<camera ip> <L|P|S>" per NDI input: live, preview, standby. */
 #define SWCONF "/mnt/mtd/oem/etc/ptzswitch"
 #define TALLYF "/tmp/ptztally"
+#define HOMEF "/tmp/ptzhomefix"                 /* exists while CALL HOME needs the noted home position (for the button hook) */
 #define LIVEF "/tmp/ptzlive"                    /* exists while the selected camera is live (for the button hook) */
 #define LIVEOFF "/mnt/mtd/oem/etc/ptzlive.off"  /* labels only: nothing is held back */
 #define CONFIRM "/tmp/ptzconfirm"
@@ -1700,6 +1701,66 @@ static int tally_of(const char *ip)
     }
     return best;
 }
+/* The light on the cameras follows the mixer: 81 01 7E 01 0A 00 02 FF red (on air), .. 01 FF green (preview), .. 03 FF off
+ * (VX630A). Only for cameras in the controller's own list, only on a change, and again every 10 s while lit (a camera that was
+ * restarted, a lost packet). Off when the mixer does not answer or tally is switched off. Own process; ends by itself. */
+#define LIGHTOFF "/mnt/mtd/oem/etc/ptzlight.off"
+static int light_set(const char *ip, int how)   /* 1 off, 2 red, 3 green */   /* 0 = the camera confirmed */
+{
+    unsigned char q[8] = { 0x81, 0x01, 0x7e, 0x01, 0x0a, 0x00, 0x03, 0xff }, r[24];
+    struct { unsigned short fam, port; u32 addr; char z[8]; } sa;
+    long fd, tv[2], n; long long a; int k, res = -1;
+    if ((a = ipv4(ip)) < 0 || (fd = sys(SYS_socket, 2, 2, 0, 0, 0, 0)) < 0) return -1;
+    if (how > 1) q[6] = how == 2 ? 0x02 : 0x01;
+    tv[0] = 0; tv[1] = 300000;
+    sys(SYS_setsockopt, fd, 1, 20 /* SO_RCVTIMEO */, (long)tv, sizeof(tv), 0);
+    for (k = 0; k < 8; k++) sa.z[k] = 0;
+    sa.fam = 2; sa.port = (unsigned short)(((1259 & 255) << 8) | (1259 >> 8));
+    sa.addr = (u32)(((a >> 24) & 255) | (((a >> 16) & 255) << 8) | (((a >> 8) & 255) << 16) | ((a & 255) << 24));
+    if (sys(SYS_connect, fd, (long)&sa, sizeof(sa), 0, 0, 0) == 0 && sys(SYS_write, fd, (long)q, 8, 0, 0, 0) == 8)
+        for (k = 0; k < 3; k++) {
+            n = sys(SYS_read, fd, (long)r, sizeof(r), 0, 0, 0);
+            if (n < 3 || (r[1] & 0xf0) == 0x60) break;
+            if ((r[1] & 0xf0) == 0x50) { res = 0; break; }
+        }
+    sys(SYS_close, fd, 0, 0, 0, 0, 0);
+    return res;
+}
+static int light_run(void)
+{
+    static char ip[8][16]; static int have[8]; static int was[8]; static u32 next[8];   /* have: 0 not known yet, else as light_set */
+    u32 listed = 0; int n = 0, i, j;
+    for (;;) {
+        int use = exists(SWCONF) && !exists(LIGHTOFF), lit = 0;
+        if (sys(SYS_getppid, 0, 0, 0, 0, 0, 0) == 1) return 0;
+        if (!listed || now_ms() - listed > 30000) {
+            if (!cam_open_quiet()) {
+                char o[8][16]; int oh[8], on = n;
+                for (i = 0; i < n; i++) { oh[i] = have[i]; for (j = 0; j < 16; j++) o[i][j] = ip[i][j]; }
+                for (n = 0; n < cdb.n && n < 8; n++) {
+                    for (j = 0; j < 15 && cdb.c[n].ip[j]; j++) ip[n][j] = cdb.c[n].ip[j];
+                    ip[n][j] = 0; have[n] = was[n] = 0; next[n] = now_ms();
+                    for (i = 0; i < on; i++) if (streq(o[i], ip[n])) have[n] = oh[i];
+                }
+            }
+            listed = now_ms();
+        }
+        for (i = 0; i < n; i++) {
+            int t = use ? tally_of(ip[i]) : 0, want = t == 'L' ? 2 : t == 'P' ? 3 : 1;
+            u32 ms = now_ms();
+            if (want == 1 && !have[i] && !t) continue;   /* nothing known yet: leave its light alone */
+            if (want != was[i]) { was[i] = want; next[i] = ms; }   /* a change goes out at once */
+            if ((want != have[i] || want > 1) && (int)(ms - next[i]) >= 0) {
+                int ok = !light_set(ip[i], want);
+                if (ok) have[i] = want;
+                next[i] = now_ms() + (!ok ? 3000 : want > 1 ? 10000 : 0);
+            }
+            if (have[i] > 1) lit = 1;
+        }
+        if (!use && !lit) return 0;
+        msleep(100);
+    }
+}
 static int live_sel(void) { char ip[17]; return !exists(LIVEOFF) && cur_ip(ip) && tally_of(ip) == 'L'; }
 /* is a camera of scene n live? (scenes.txt: n|name|ip:p ip:p ...) */
 static int live_scene(int n)
@@ -1858,8 +1919,43 @@ static int wait_arrive_m(const char *ip, u32 port, u32 maxms, int *moved_out)   
 }
 static int pat_sta_path(int n, char *p);
 static int align_shift(const char *ip, char *key, int back);
+/* How far a pattern swings, noted while it plays (own process): PAT_DIR/<ip>_<n>.ext = "<lowest pan> <highest> <lowest tilt>
+ * <highest>", 1/100000, without today's correction. The web page warns with it when a correction would push the pattern past
+ * the camera's limits: it stops there (at 0.994 on a VX630A), and what is lost shifts the rest of the pattern. */
+#define PAN_END 99300
+static int dec5(const char **sp);
+static int align_get(const char *ip, int *off);
+static void pat_extent(int n, const char *cip, u32 cport, u32 t0, u32 plen, const char *pid)
+{
+    int lo[2] = { 0, 0 }, hi[2] = { 0, 0 }, o[2], v, i, k = 0, cnt = 0, last = 0; char key[96], who[12], p[72], b[64]; const char *c;
+    align_get(cip, o);
+    for (;;) {
+        if (now_ms() - t0 >= plen) { last = 1; msleep(150); }
+        else if (rd_text(PAT_PLAY, who, sizeof(who)) < 1 || !streq(who, pid)) return;   /* stopped early: only part of it seen */
+        if (!onvif_pos(cip, cport, key, sizeof(key))) {
+            c = key;
+            for (i = 0; i < 2; i++) { v = dec5(&c); if (!cnt || v < lo[i]) lo[i] = v; if (!cnt || v > hi[i]) hi[i] = v; }
+            cnt++;
+        }
+        if (last) break;
+        msleep(250);
+    }
+    if (cnt < 3 || !pat_path(n, p)) return;
+    if (o[0] || o[1]) for (i = 0; i < 2; i++) if (lo[i] <= -PAN_END || hi[i] >= PAN_END) return;   /* cut short by the correction itself */
+    for (i = 0; i < 4; i++) {
+        v = (i & 1 ? hi : lo)[i >> 1] - o[i >> 1];
+        if (v < 0) { b[k++] = '-'; v = -v; }
+        k += utoa((u32)v, b + k); b[k++] = i < 3 ? ' ' : '\n';
+    }
+    b[k] = 0;
+    for (k = 0; p[k]; k++) ;
+    p[k - 3] = 'e'; p[k - 2] = 'x'; p[k - 1] = 't';
+    { char old[64]; if (rd_text(p, old, sizeof(old)) > 0 && streq(old, b)) return; }
+    wr_text(p, b, 0, 0);
+}
 static int pat_play(int n, const char *path)
 {
+    int seen = 0;
     long f = sys(SYS_open, (long)path, 0, 0, 0, 0, 0), tty, r;
     u32 len = 0, cnt, i, t0, plen;
     char pid[12], cip[16];
@@ -1905,6 +2001,7 @@ static int pat_play(int n, const char *path)
             pl[k++] = 'P'; pl[k++] = ' '; k += utoa(t0, pl + k); pl[k++] = ' '; k += utoa(plen, pl + k); pl[k++] = '\n'; pl[k] = 0;
             prog_write(pl);
         }
+        if (!seen++ && sys(SYS_fork, 0, 0, 0, 0, 0, 0) == 0) { pat_extent(n, cip, cport, t0, plen, pid); sys(SYS_exit, 0, 0, 0, 0, 0, 0); }
         for (i = 0; i < cnt; i++) {
             const unsigned char *rec = patbuf + 8 + i * 10;
             u32 at = (u32)rec[0] | (u32)rec[1] << 8 | (u32)rec[2] << 16 | (u32)rec[3] << 24;
@@ -1983,6 +2080,8 @@ static int pat_save(int n)   /* copy /tmp/ptzpat.rec to PAT_DIR; 0 = ok */
     if (pat_sta_path(n, p)) {   /* start point: the new one, or none (then replay falls back to preset 90+n) */
         if (!exists(PAT_STA_TMP) || file_copy(PAT_STA_TMP, p)) sys(SYS_unlink, (long)p, 0, 0, 0, 0, 0);
         sys(SYS_unlink, (long)PAT_STA_TMP, 0, 0, 0, 0, 0);
+        for (k = 0; p[k]; k++) ;
+        p[k - 3] = 'e'; p[k - 2] = 'x'; p[k - 1] = 't'; sys(SYS_unlink, (long)p, 0, 0, 0, 0, 0);   /* its swing: noted when it plays */
     }
     return 0;
 }
@@ -2091,16 +2190,17 @@ static u32 patrol_prog(u32 before, u32 total, int i, int cnt)   /* bar at before
 /* exact position of preset p on the selected camera, learnt when it is saved (SET PRESET p ENTER, see
  * ptzkeys.c) or reached by a patrol: PAT_DIR/<ip>_pos<p>.txt = "pan,tilt,zoom,". The camera's own preset
  * list has only rough positions (some read 0,0,0), so they cannot be used. */
+#define HOMEP (-1)   /* "preset" number of the home position: <ip>_home.txt, noted by SET HOME */
 static int prepos_path(int p, char *q)
 {
     char ip[16];
     int len = cur_ip(ip), k = 0, i;
-    const char *d = PAT_DIR "/", *e = "_pos";
+    const char *d = PAT_DIR "/", *e = p < 0 ? "_home" : "_pos";
     if (!len) return 0;
     for (i = 0; d[i]; i++) q[k++] = d[i];
     for (i = 0; i < len; i++) q[k++] = ip[i];
     for (i = 0; e[i]; i++) q[k++] = e[i];
-    k += utoa((u32)p, q + k);
+    if (p >= 0) k += utoa((u32)p, q + k);
     q[k++] = '.'; q[k++] = 't'; q[k++] = 'x'; q[k++] = 't'; q[k] = 0;
     return 1;
 }
@@ -2163,7 +2263,7 @@ static void prepos_learn(int p, const char *cip, u32 cport, int saved)   /* note
     sys(SYS_mkdir, (long)PAT_DIR, 0755, 0, 0, 0, 0);
     f = sys(SYS_open, (long)q, 01 | 0100 | 01000, 0644, 0, 0, 0);
     if (f >= 0) { sys(SYS_write, f, (long)key, slen(key), 0, 0, 0); sys(SYS_close, f, 0, 0, 0, 0, 0); }
-    prepic_take(p, cip);
+    if (p >= 0) prepic_take(p, cip);
 }
 /* "pan,tilt,zoom," texts: the same spot? (pan and tilt within 0.004, about half a degree; zoom within 0.02) */
 static int dec5(const char **sp)   /* next number x 100000, also "-1.5e-05" */
@@ -4161,7 +4261,7 @@ static void dot_daemon(u32 xres, u32 yoff, u32 gyres)
          * menu: also for 0.3 s after a menu closed, while the screen program still redraws (else the grid and the
          * lens display come back in pieces). The name pill does not wait: it covers the program's own text. */
         static u32 go_t, closed_t; static int going, wasopen;
-        static long tallypid;
+        static long tallypid, lightpid;
         int want, menu = 0, raw, leaving, tal;
         ov_full = tick % 10 == 0;
         raw = menu_open(yoff);
@@ -4241,6 +4341,16 @@ static void dot_daemon(u32 xres, u32 yoff, u32 gyres)
                 if (flag >= 0 || l) js_nudge = 4;   /* a stick held still sends nothing */
                 flag = l;
             }
+            {   /* does CALL HOME need the noted position? then the hook hands the key to ptzosd */
+                static int hf = -1; static u32 ht; char hk[128]; int h;
+                if (hf < 0 || nw - ht >= 500) {
+                    ht = nw; h = prepos_go(HOMEP, hk) == 2;
+                    if (h != hf) {
+                        if (h) wr_text(HOMEF, "1", 0, 0); else sys(SYS_unlink, (long)HOMEF, 0, 0, 0, 0, 0);
+                        hf = h;
+                    }
+                }
+            }
             frame_tick(xres, gyres, yoff, tal == 'L' && !menu, ov_full);
             {   /* hidden while the tall scene / profile list is there */
                 static char aw[64]; static int a;
@@ -4302,6 +4412,10 @@ static void dot_daemon(u32 xres, u32 yoff, u32 gyres)
             if (exists(SWCONF) && (!tallypid || sys(SYS_kill, tallypid, 0, 0, 0, 0, 0) < 0)) {
                 tallypid = sys(SYS_fork, 0, 0, 0, 0, 0, 0);
                 if (tallypid == 0) sys(SYS_exit, tally_run(TALLYF, 0), 0, 0, 0, 0, 0);
+            }
+            if (exists(SWCONF) && !exists(LIGHTOFF) && (!lightpid || sys(SYS_kill, lightpid, 0, 0, 0, 0, 0) < 0)) {
+                lightpid = sys(SYS_fork, 0, 0, 0, 0, 0, 0);
+                if (lightpid == 0) sys(SYS_exit, light_run(), 0, 0, 0, 0, 0);
             }
             {   /* the controller has no clock battery: set the time from the internet (UTC), first 30 s after
                  * start, then every 5 min until it works, then every 6 h. Children are reaped by watchdog_tick. */
@@ -4775,7 +4889,9 @@ int cmain(int argc, char **argv)
             livewarn = 1; presetnum = 1; c_note = "Press CALL HOME again";
             logres("CALL HOME held back: camera is live\n");
         } else {
-            long tty = sys(SYS_open, (long)"/dev/ttyAMA2", 2 | 0400, 0, 0, 0, 0);
+            long tty;
+            if (corr_go(HOMEP)) { logres("CALL HOME (aligned)\n"); return 0; }   /* Quick Align */
+            tty = sys(SYS_open, (long)"/dev/ttyAMA2", 2 | 0400, 0, 0, 0, 0);
             if (tty < 0) return 3;
             type_lock(); press(tty, 0x1a); type_unlock();
             sys(SYS_close, tty, 0, 0, 0, 0, 0);
@@ -5540,6 +5656,12 @@ int cmain(int argc, char **argv)
                     type_lock(); press(tty, 0x19); type_unlock();
                     sys(SYS_close, tty, 0, 0, 0, 0, 0);
                     logres("SET HOME (held)\n");
+                    if (sys(SYS_fork, 0, 0, 0, 0, 0, 0) == 0) {   /* note where home is, for Quick Align */
+                        char hip[16]; u32 hpt;
+                        sys(SYS_setsid, 0, 0, 0, 0, 0, 0); msleep(300);
+                        if (cam_onvif(hip, &hpt)) prepos_learn(HOMEP, hip, hpt, 1);
+                        sys(SYS_exit, 0, 0, 0, 0, 0, 0);
+                    }
                 } else { homemode = 3; logres("SET HOME failed (panel)\n"); }
                 if (!handed) paint(on, fail, 0);
                 until = t + 1500;

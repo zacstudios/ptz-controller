@@ -43,23 +43,25 @@ zs_save() { if [ -f /mnt/mtd/oem/etc/ptzzoomspeed.off ]; then echo 0; else echo 
 zs_get() { zs=''; [ ! -f "$1/zoomspeed" ] || read -r zs < "$1/zoomspeed"; }
 zs_set() { case "$zs" in 1) rm -f /mnt/mtd/oem/etc/ptzzoomspeed.off ;; 0) touch /mnt/mtd/oem/etc/ptzzoomspeed.off ;; esac; }
 
-# vision mixer in a backup or restore point: a file "mixer" = "<address or -> <live protection 1|0> <tally 1|0>".
+# vision mixer in a backup or restore point: a file "mixer" = "<address or -> <live protection 1|0> <tally 1|0> <camera lights 1|0>".
 # Tally off = the address waits in ptzswitch.off, so ptzosd sees no mixer. Older copies do not have the third value (tally
 # on then) or the file: the setting stays as it is then. Not in the location profiles.
 mx_save() {
-  m=-; t=1; g=1; w=/mnt/mtd/oem/etc/ptzswitch
+  m=-; t=1; g=1; l=1; w=/mnt/mtd/oem/etc/ptzswitch
   if [ -f $w ]; then read -r m < $w; elif [ -f $w.off ]; then read -r m < $w.off; t=0; fi
   [ ! -f /mnt/mtd/oem/etc/ptzlive.off ] || g=0
-  echo "${m:--} $g $t" > "$1/mixer"
+  [ ! -f /mnt/mtd/oem/etc/ptzlight.off ] || l=0
+  echo "${m:--} $g $t $l" > "$1/mixer"
 }
 mx_set() {
-  [ -f "$1/mixer" ] || return 0; read -r m g t < "$1/mixer"; w=/mnt/mtd/oem/etc/ptzswitch
+  [ -f "$1/mixer" ] || return 0; read -r m g t l < "$1/mixer"; w=/mnt/mtd/oem/etc/ptzswitch
   case "$m" in
     -) rm -f $w $w.off ;;
     ''|*[!0-9.]*) return 0 ;;
     *.*.*.*) if [ "$t" = 0 ]; then echo "$m" > $w.off; rm -f $w; else echo "$m" > $w; rm -f $w.off; fi ;;
   esac
   case "$g" in 1) rm -f /mnt/mtd/oem/etc/ptzlive.off ;; 0) touch /mnt/mtd/oem/etc/ptzlive.off ;; esac
+  case "$l" in 1) rm -f /mnt/mtd/oem/etc/ptzlight.off ;; 0) touch /mnt/mtd/oem/etc/ptzlight.off ;; esac
 }
 
 # slow preset move (hold a number in preset mode) in a backup or restore point: a file "slowmove" = seconds, 0 = off.
@@ -272,6 +274,13 @@ case "$QUERY_STRING" in
     echo "$v" > $SLOWCONF.new && mv $SLOWCONF.new $SLOWCONF; sync
     echo "SLOW PRESET MOVE $([ "$v" = 0 ] && echo off || echo "$v s") (web)" >> /tmp/ptzkeys.log
     printf '{"ok":true}'; exit 0 ;;
+  action=light\&on=[01])
+    # red light on the cameras while they are on air
+    v=${QUERY_STRING##*=}
+    printf 'Content-Type: application/json\r\nCache-Control: no-store\r\n\r\n'
+    if [ "$v" = 1 ]; then rm -f /mnt/mtd/oem/etc/ptzlight.off; else touch /mnt/mtd/oem/etc/ptzlight.off; fi
+    echo "CAMERA LIGHTS $([ "$v" = 1 ] && echo on || echo off) (web)" >> /tmp/ptzkeys.log
+    printf '{"ok":true}'; exit 0 ;;
   action=liveguard\&on=[01])
     v=${QUERY_STRING##*=}
     printf 'Content-Type: application/json\r\nCache-Control: no-store\r\n\r\n'
@@ -427,7 +436,16 @@ case "$QUERY_STRING" in
       x=0; y=0; at=0; if [ -f "$AL/$ip" ]; then read -r x y at < "$AL/$ip"; fi
       case "$x$y$at" in ''|*[!0-9-]*) x=0; y=0; at=0 ;; esac
       u=false; [ ! -f "$AL/$ip.prev" ] || u=true
-      printf '%s{"id":%s,"ip":"%s","ref":"%s","refname":"%s","reft":%s,"pic":%s,"x":%s,"y":%s,"at":%s,"undo":%s,"noted":%s}' "$c1" "$id" "$ip" "$r" "$n" "$t" "$p" "$x" "$y" "${at:-0}" "$u" "$(ls $PAT 2>/dev/null | grep -c "^${ip}_pos")"
+      # spots: [kind and number, lowest pan, highest, lowest tilt, highest] of presets (p), home (h) and patterns (t; none yet: played once first)
+      sp=$(cd $PAT 2>/dev/null && for f in ${ip}_pos*.txt ${ip}_home.txt ${ip}_*.rec; do
+        [ -f "$f" ] || continue; k=${f#${ip}_}
+        case $k in
+          pos*) k=${k#pos}; echo "p${k%.txt},$(cat "$f")" ;;
+          home*) echo "h,$(cat "$f")" ;;
+          *.rec) k=${k%.rec}; e=''; [ ! -f "${ip}_$k.ext" ] || e=$(head -1 "${ip}_$k.ext" | tr ' ' ','); echo "t$k${e:+,$e}" ;;
+        esac; done | awk -F, '{ if ($1 ~ /^t/) { if (NF < 5) x = ""; else x = sprintf(",%d,%d,%d,%d", $2, $3, $4, $5) } else x = sprintf(",%d,%d,%d,%d", $2*100000, $2*100000, $3*100000, $3*100000)
+          printf "%s[\"%s\"%s]", c, $1, x; c = "," }')
+      printf '%s{"id":%s,"ip":"%s","ref":"%s","refname":"%s","reft":%s,"pic":%s,"x":%s,"y":%s,"at":%s,"undo":%s,"spots":[%s],"home":%s,"noted":%s}' "$c1" "$id" "$ip" "$r" "$n" "$t" "$p" "$x" "$y" "${at:-0}" "$u" "$sp" "$([ -s "$PAT/${ip}_home.txt" ] && echo true || echo false)" "$(ls $PAT 2>/dev/null | grep -c "^${ip}_pos")"
       c1=','
     done
     printf ']}'; exit 0 ;;
@@ -522,7 +540,7 @@ case "$QUERY_STRING" in
     n=$(printf '%s' "$body" | sed -n 's/.*&n=\([0-9]*\).*/\1/p')
     case "$ip" in ''|*[!0-9.]*) printf '{"ok":false,"error":"bad camera address"}'; exit 0 ;; esac
     case "$n" in [1-9]|10) ;; *) printf '{"ok":false,"error":"number must be 1 to 10"}'; exit 0 ;; esac
-    rm -f "/mnt/mtd/oem/etc/ptzpat/${ip}_$n.rec" "/mnt/mtd/oem/etc/ptzpat/${ip}_$n.sta"; sync
+    rm -f "/mnt/mtd/oem/etc/ptzpat/${ip}_$n.rec" "/mnt/mtd/oem/etc/ptzpat/${ip}_$n.sta" "/mnt/mtd/oem/etc/ptzpat/${ip}_$n.ext"; sync
     echo "PATTERN $n deleted for $ip (web)" >> /tmp/ptzkeys.log
     printf '{"ok":true}'; exit 0 ;;
   action=learnpresets|action=presetrestore)
@@ -811,7 +829,7 @@ printf '{"camera":"%s","tracking":"%s","uptime":%s,"time":%s,"playing":"%s","loo
 printf '"grid":%s,"lensdisp":%s,"zoomspeed":%s,"speedpct":%s' "$(tf /mnt/mtd/oem/etc/ptzgrid.on)" "$([ -f /mnt/mtd/oem/etc/ptzlens.off ] && echo false || echo true)" \
   "$([ -f /mnt/mtd/oem/etc/ptzzoomspeed.off ] && echo false || echo true)" "$sp"
 tally_of "$ip"
-printf ',"tally":"%s","liveguard":%s,"switcher":"%s"' "$tl" "$([ -f /mnt/mtd/oem/etc/ptzlive.off ] && echo false || echo true)" "$(if [ -f $SWCONF ]; then rd $SWCONF; else rd $SWCONF.off; fi)"
+printf ',"tally":"%s","liveguard":%s,"light":%s,"switcher":"%s"' "$tl" "$([ -f /mnt/mtd/oem/etc/ptzlive.off ] && echo false || echo true)" "$([ -f /mnt/mtd/oem/etc/ptzlight.off ] && echo false || echo true)" "$(if [ -f $SWCONF ]; then rd $SWCONF; else rd $SWCONF.off; fi)"
 printf ',"tallyon":%s,"mixerok":%s' "$(tf $SWCONF)" "$([ "$swok" = 1 ] && echo true || echo false)"
 sl_get; printf ',"slowmove":%s' "$sl"
 # every camera's tracking state (written by the overlay's 2 s poll): [{"id":1,"ip":"...","t":"on|off|none"}];

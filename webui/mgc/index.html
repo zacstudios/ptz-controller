@@ -222,7 +222,7 @@ span.gl,.preview span.gl{position:absolute;inset:0;padding:0;margin:0;background
 @media (min-width:560px){.cmp.side{grid-template-columns:1fr 1fr}.cmp.side #al-lv{grid-area:1/2}}
 .alsl{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--sub);padding:10px 2px}.alsl input{flex:1;accent-color:var(--blue)}
 .nud{display:flex;align-items:center;gap:16px;padding:12px 16px}.nud .pad3{display:grid;grid-template-columns:repeat(3,56px);gap:8px}.nud .pad3 button{appearance:none;border:0;height:48px;border-radius:12px;background:var(--fill);color:var(--blue);font-size:19px;cursor:pointer;touch-action:manipulation}.nud .pad3 button:active{background:var(--press);transform:scale(.96)}
-.nud .r{flex:1;min-width:0}.nud .lbl{font-size:13px;color:var(--sub);margin-bottom:6px}.steps{margin:12px 16px;padding-left:18px;font-size:15px;color:var(--sub);line-height:1.4}.steps b{color:var(--text)}
+.edge{padding:0 16px 14px;font-size:13px;line-height:1.38;color:var(--orange)}.edge:empty{display:none}.nud .r{flex:1;min-width:0}.nud .lbl{font-size:13px;color:var(--sub);margin-bottom:6px}.steps{margin:12px 16px;padding-left:18px;font-size:15px;color:var(--sub);line-height:1.4}.steps b{color:var(--text)}
 .tly.L{background:#d62f2f}.tly.P{background:#2e9e4f}.tly.U{background:#f2b21c;color:#1e1e1e}
   @media (max-width:350px) { .herohead { gap:6px; } .hero .pill { font-size:13px; padding:4px 9px; } .tly { margin-left:5px; padding:2px 6px; } .seg.big button { font-size:14px; } }
 </style>
@@ -280,6 +280,7 @@ span.gl,.preview span.gl{position:absolute;inset:0;padding:0;margin:0;background
     <div class="row"><span class="k">Lens Display</span><label class="sw"><input type="checkbox" id="cc-lens"><span></span></label></div>
     <div class="row tap chev" id="cc-sw"><span class="k">Vision Mixer<span class="sub">OSEE GoStream: shows which camera is live</span></span><span class="v" id="cc-swv">Not set</span></div>
     <div class="row" id="cc-tarow" style="display:none"><span class="k">Tally<span class="sub" id="cc-tasub">Live and preview tags, red frame, Live Protection</span></span><label class="sw"><input type="checkbox" id="cc-ta"><span></span></label></div>
+    <div class="row" id="cc-lirow" style="display:none"><span class="k">Camera Lights<span class="sub">Red on air, green in preview</span></span><label class="sw"><input type="checkbox" id="cc-li"><span></span></label></div>
     <div class="row" id="cc-lgrow" style="display:none"><span class="k">Live Protection<span class="sub">Asks before a live camera moves, slower joystick and zoom</span></span><label class="sw"><input type="checkbox" id="cc-lg"><span></span></label></div>
     <div class="row"><span class="k">Slower Pan When Zoomed<span class="sub" id="cc-zsub">Joystick eases off as you zoom in</span></span><label class="sw"><input type="checkbox" id="cc-zs"><span></span></label></div>
     <div class="row"><span class="k">Slow Preset Move<span class="sub">Hold the number instead of tapping it</span></span>
@@ -313,16 +314,18 @@ span.gl,.preview span.gl{position:absolute;inset:0;padding:0;margin:0;background
   <div id="al-work" style="display:none">
     <div class="group" style="margin-top:12px"><ol class="steps"><li>Turn the tripod head until the two pictures nearly match, then lock it.</li><li>Fine-tune with the arrows or the joystick.</li></ol></div>
     <div class="group" style="margin-top:12px"><div class="nud"><div class="pad3"><span></span><button data-nx="0" data-ny="1" aria-label="Up">▲</button><span></span><button data-nx="-1" data-ny="0" aria-label="Left">◀</button><span></span><button data-nx="1" data-ny="0" aria-label="Right">▶</button><span></span><button data-nx="0" data-ny="-1" aria-label="Down">▼</button><span></span></div>
-      <div class="r"><div class="lbl">Step</div><div class="seg" id="al-step"><button data-as="1" class="sel">Fine</button><button data-as="6">Big</button></div><div class="lbl" style="margin:12px 0 2px">Camera moved</div><b id="al-diff" style="font-weight:600">–</b></div></div></div>
+      <div class="r"><div class="lbl">Step</div><div class="seg" id="al-step"><button data-as="1" class="sel">Fine</button><button data-as="6">Big</button></div><div class="lbl" style="margin:12px 0 2px">Camera moved</div><b id="al-diff" style="font-weight:600">–</b></div></div><div class="edge" id="al-edge"></div></div>
     <div class="btns" style="margin-top:14px"><button class="btn" id="al-cancel">Cancel</button><button class="btn fill" id="al-apply">Apply Correction</button></div>
   </div>
   <h2>Correction</h2>
   <div class="group" id="al-list"></div>
-  <div class="foot">Used for presets, slow moves, scenes, patrols and patterns. The presets in the camera are not changed, and <b>CALL HOME</b> is not corrected.</div>
+  <div class="foot" id="al-check"></div>
+  <div class="foot">Used for presets, slow moves, scenes, patrols and patterns. <b>CALL HOME</b> follows too once home is noted. Nothing stored in the camera is changed.</div>
   <div class="group" style="margin-top:14px"><div class="row action" id="al-undo">Undo Last Correction</div><div class="row action danger" id="al-reset">Reset All Cameras (Pack Away)</div></div>
   <h2>Reference</h2>
   <div class="group"><div class="row"><span class="k">Reference Photo<span class="sub" id="al-rinfo">None yet</span></span></div>
     <div class="row"><span class="k">Presets Ready<span class="sub">Only presets with a noted position can be corrected: save them on the controller, or use Learn Presets</span></span><span class="v" id="al-noted">–</span></div>
+    <div class="row"><span class="k">Home Position<span class="sub" id="al-hsub">To note it: press CALL HOME, wait, then hold SET HOME for 1 second</span></span><span class="v" id="al-home">–</span></div>
     <div class="row action" id="al-save">Save New Reference…</div></div>
 </section>
 
@@ -982,6 +985,7 @@ $('cc-grid').onchange = e => simple('grid&on=' + (e.target.checked ? 1 : 0), 'Fr
 $('cc-zs').onchange = e => simple('zoomspeed&on=' + (e.target.checked ? 1 : 0), 'Slower pan when zoomed ' + (e.target.checked ? 'on' : 'off'));
 $('cc-slow').onchange = e => { const v = +e.target.value; e.target.blur(); simple('slowmove&s=' + v, v ? 'Slow preset move: ' + v + ' seconds' : 'Slow preset move off'); };
 $('cc-lens').onchange = e => simple('lensdisp&on=' + (e.target.checked ? 1 : 0), 'Lens display ' + (e.target.checked ? 'on' : 'off'));
+$('cc-li').onchange = e => simple('light&on=' + (e.target.checked ? 1 : 0), 'Camera lights ' + (e.target.checked ? 'on' : 'off'));
 $('cc-lg').onchange = e => simple('liveguard&on=' + (e.target.checked ? 1 : 0), 'Live protection ' + (e.target.checked ? 'on' : 'off'));
 $('cc-ta').onchange = e => { simple('tally&on=' + (e.target.checked ? 1 : 0), 'Tally ' + (e.target.checked ? 'on' : 'off')); e.target.blur(); setTimeout(refresh, 1500); };
 $('cc-sw').onclick = () => {
@@ -994,9 +998,10 @@ function ccStatus(s) {
   { const t = $('tly'), w = { L: 'LIVE', P: 'PREVIEW', S: 'STANDBY', U: 'NO TALLY' }[s.tally]; t.style.display = w ? '' : 'none'; t.textContent = w || ''; t.className = 'tly ' + (s.tally || ''); }
   { const on = !!swIp && s.tallyon !== false, bad = on && s.mixerok === false;
     $('cc-swv').textContent = !swIp ? 'Not set' : bad ? 'Not reachable' : swIp;
-    $('cc-tarow').style.display = swIp ? '' : 'none'; $('cc-lgrow').style.display = on ? '' : 'none';
+    $('cc-tarow').style.display = swIp ? '' : 'none'; $('cc-lgrow').style.display = $('cc-lirow').style.display = on ? '' : 'none';
     if (document.activeElement !== $('cc-ta')) $('cc-ta').checked = on;
     $('cc-tasub').textContent = bad ? 'No tags and no Live Protection until the mixer answers' : 'Live and preview tags, red frame, Live Protection'; }
+  if (document.activeElement !== $('cc-li')) $('cc-li').checked = s.light !== false;
   if (document.activeElement !== $('cc-lg')) $('cc-lg').checked = s.liveguard !== false;
   const c = cams.find(x => x.ip === s.camera);
   $('cc-cam').textContent = c ? '· ' + camName(c) : '';
@@ -1398,6 +1403,21 @@ function alWhen(t) {
   const d = new Date(t * 1000), n = new Date(); if (d.getFullYear() < 2024) return 'earlier';
   return d.toDateString() === n.toDateString() ? 'today, ' + d.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'}) : d.toLocaleDateString([], {day:'numeric', month:'long'});
 }
+/* what would lie past the camera's limits with this correction? It stops there by itself; the shot is off, and a pattern shifts */
+const AL_END = 99400;
+function alOver(c, x, y) {
+  if (Math.abs(x) > 10000 || Math.abs(y) > 40000) return '';   /* still on its way, or too far to correct at all */
+  const p = [], t = []; let home = false;
+  for (const s of c.spots || []) {
+    if (s.length < 5) continue;
+    const past = Math.max(x > 0 ? s[2] + x - AL_END : x < 0 ? -AL_END - s[1] - x : 0, y > 0 ? s[4] + y - AL_END : y < 0 ? -AL_END - s[3] - y : 0);
+    if (past <= 0) continue;
+    if (s[0] === 'h') home = true; else (s[0][0] === 'p' ? p : t).push(+s[0].slice(1));
+  }
+  const w = (n, a) => a.length ? n + (a.length > 1 ? 's ' : ' ') + a.sort((i, j) => i - j).join(', ') : '';
+  return [w('Preset', p), home ? 'Home' : '', w('Pattern', t)].filter(Boolean).join(' · ');
+}
+const alNew = c => c.spots.filter(s => s[0][0] === 't' && s.length < 5).map(s => s[0].slice(1));
 const alToday = c => c.at && new Date(c.at * 1000).toDateString() === new Date().toDateString();
 async function alLoad() { try { const r = await api('align'); if (r.ok) { AL = r; alRender(); } } catch (e) {} }
 function alRender() {
@@ -1405,7 +1425,8 @@ function alRender() {
   const have = AL.cams.filter(c => c.ref), c = alC(), nm = k => camName(cams.find(x => x.ip === k.ip)) || 'Camera ' + k.id;
   $('al-sum').textContent = !have.length ? 'For a camera that was set up slightly turned' :
     have.every(alToday) ? 'Aligned ' + alWhen(Math.min(...have.map(k => k.at))) : have.some(k => k.x || k.y) ? 'A correction from ' + alWhen(Math.max(...have.map(k => k.at))) + ' is on' : 'Not aligned today';
-  $('al-list').innerHTML = AL.cams.map(k => '<div class="row"><span class="k">' + esc(nm(k)) + '<span class="sub">' + (!k.ref ? 'No reference yet' : k.at ? 'Applied ' + alWhen(k.at) : 'Not aligned') + '</span></span><span class="v">' +
+  $('al-list').innerHTML = AL.cams.map(k => '<div class="row"><span class="k">' + esc(nm(k)) + '<span class="sub">' + (!k.ref ? 'No reference yet' : k.at ? 'Applied ' + alWhen(k.at) : 'Not aligned') + '</span>' +
+    (k.at && alOver(k, k.x, k.y) ? '<span class="sub" style="color:var(--orange)">Past the camera’s limit: ' + alOver(k, k.x, k.y) + '</span>' : '') + '</span><span class="v">' +
     (k.at ? alDeg(k.x, k.y) : k.ref ? 'No correction' : '–') + '</span></div>').join('') || '<div class="row">No cameras yet</div>';
   if (!c) return;
   const ref = !!c.ref; if (!ref) alOn = false;
@@ -1415,7 +1436,8 @@ function alRender() {
   const src = c.pic ? '/cgi-bin/mgc.cgi?action=alignpic&ip=' + encodeURIComponent(c.ip) + '&t=' + c.reft : '';
   if ($('al-ref').dataset.s !== src) { $('al-ref').dataset.s = src; if (src) $('al-ref').src = src; else $('al-ref').removeAttribute('src'); }
   $('al-rinfo').textContent = ref ? (c.refname ? c.refname + ', saved ' : 'Saved ') + alWhen(c.reft) : 'None yet';
-  $('al-noted').textContent = c.noted; $('al-save').textContent = ref ? 'Save New Reference…' : 'Save Reference…';
+  $('al-noted').textContent = c.noted; $('al-home').textContent = c.home ? 'Noted' : 'Not noted'; $('al-hsub').style.display = c.home ? 'none' : ''; $('al-save').textContent = ref ? 'Save New Reference…' : 'Save Reference…';
+  { const n = ref ? alNew(c) : []; $('al-check').textContent = n.length ? 'Pattern ' + n.join(', ') + ' has not been checked against the camera’s limits yet: play it once to the end.' : ''; }
   $('al-undo').setAttribute('aria-disabled', c.undo ? 'false' : 'true');
   $('al-cmp').classList.toggle('side', alMode === 'side' && ref);
   alShade();
@@ -1435,11 +1457,11 @@ async function alStart(live) {
   if (r.live) { liveAsk(() => alStart(true)); return; }
   if (!r.ok) { alertBox('Cannot Start', esc(r.error || 'Something went wrong')); return; }
   if (ip !== selectedIp) return;
-  alLive = !!live; alOn = true; alPos = null; alRender(); toast('Moving to the reference…'); alWatch();
+  alLive = !!live; alOn = true; alPos = null; $('al-edge').textContent = ''; alRender(); toast('Moving to the reference…'); alWatch();
 }
 async function alWatch() {   /* where the camera is, while aligning */
   clearTimeout(alTimer); if (!alOn || tab !== 'align') return;
-  if (!document.hidden && !alSend) { const ip = selectedIp; try { const r = await api('alignpos&ip=' + encodeURIComponent(ip)); if (r.ok && ip === selectedIp && alOn) { alPos = r.pos; const f = alRef(alC()); $('al-diff').textContent = alDeg(alPos[0] - f[0], alPos[1] - f[1]); } } catch (e) {} }
+  if (!document.hidden && !alSend) { const ip = selectedIp; try { const r = await api('alignpos&ip=' + encodeURIComponent(ip)); if (r.ok && ip === selectedIp && alOn) { alPos = r.pos; const f = alRef(alC()); $('al-diff').textContent = alDeg(alPos[0] - f[0], alPos[1] - f[1]); const o = alOver(alC(), alPos[0] - f[0], alPos[1] - f[1]); $('al-edge').textContent = o ? 'Past the camera’s limit with this correction: ' + o : ''; } } catch (e) {} }
   clearTimeout(alTimer); alTimer = setTimeout(alWatch, 1200);
 }
 async function alNudge(nx, ny) {   /* a step is part of the picture's width, so it feels the same at any zoom */
@@ -1466,11 +1488,17 @@ $('al-op').oninput = alShade;
 $('al-mode').onclick = e => { const b = e.target.closest('[data-am]'); if (!b) return; alMode = b.dataset.am; [...$('al-mode').children].forEach(x => x.classList.toggle('sel', x === b)); alRender(); };
 $('al-step').onclick = e => { const b = e.target.closest('[data-as]'); if (!b) return; alStep = +b.dataset.as; [...$('al-step').children].forEach(x => x.classList.toggle('sel', x === b)); };
 document.querySelectorAll('[data-nx]').forEach(b => b.onclick = () => alNudge(+b.dataset.nx, +b.dataset.ny));
-$('al-apply').onclick = async () => {
-  $('al-apply').disabled = true; const r = await alPost('alignset'); $('al-apply').disabled = false;
+async function alApply(sure) {
+  $('al-apply').disabled = true;
+  if (!sure) {   /* look first: does everything still fit? */
+    let o = ''; try { const c = alC(), r = await api('alignpos&ip=' + encodeURIComponent(c.ip)), f = alRef(c); if (r.ok) o = alOver(c, r.pos[0] - f[0], r.pos[1] - f[1]); } catch (e) {}
+    if (o) { $('al-apply').disabled = false; alertBox('Past the Camera’s Limit', esc(o) + '<br><br>The camera stops at its limit there, so the shot is off, and a pattern is shifted from that point on. Turning the tripod head closer avoids it.', [{t:'Cancel', strong:true}, {t:'Apply Anyway', fn: () => alApply(true)}]); return; }
+  }
+  const r = await alPost('alignset'); $('al-apply').disabled = false;
   if (!r.ok) { alertBox('Not Applied', esc(r.error || 'Something went wrong')); return; }
   alOn = false; toast('Correction applied'); alLoad();
-};
+}
+$('al-apply').onclick = () => alApply(false);
 $('al-undo').onclick = async () => { const r = await alPost('alignundo'); toast(r.ok ? 'Undone' : r.error); alLoad(); };
 $('al-reset').onclick = () => alertBox('Reset All Cameras?', 'Presets go back to their original positions. The reference photos are kept.', [{t:'Cancel'}, {t:'Reset', danger:true, strong:true, fn: async () => { const r = await alPost('alignreset', {ip:''}); toast(r.ok ? 'Corrections reset' : r.error); alLoad(); }}]);
 $('al-save').onclick = () => {
