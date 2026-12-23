@@ -1375,7 +1375,8 @@ static int lens_poll(void)
  * JSON {"id","type","value":[..]}, CRC-16/MODBUS. pgmTally / pvwTally list the sources on air / in preview (the mixer also
  * sends them by itself on every change), ndiSource n names the NDI camera ("ip:port") on input 4001 + n, and
  * multiSourceWindowSource the sources in the multi-window picture (5001).
- * TALLYF: "t <uptime>", then "<camera ip> <L|P|S>" per NDI input: live, preview, standby. */
+ * TALLYF: "t <uptime>", then "<camera ip> <L|P|S>" per NDI input and per
+ * wired input with a camera set in WIREDF: live, preview, standby. */
 #define SWCONF "/mnt/mtd/oem/etc/ptzswitch"
 #define TALLYF "/tmp/ptztally"
 #define HOMEF "/tmp/ptzhomefix"                 /* exists while CALL HOME needs the noted home position (for the button hook) */
@@ -1385,6 +1386,9 @@ static int lens_poll(void)
 #define LIVE_MS 3000
 #define SW_PORT 19010
 #define SW_IN 4                                 /* NDI inputs 4001..4004 */
+#define SW_WI 4                                 /* wired inputs 1..4 (HDMI or SDI): the mixer cannot tell which camera is there */
+#define SW_ALL (SW_IN + SW_WI)
+#define WIREDF "/mnt/mtd/oem/etc/ptzwired"      /* so the user says it: "<camera ip or -> x4", inputs 1..4 */
 static int rd_text(const char *p, char *b, int max);
 static void wr_text(const char *p, const char *a, const char *b, const char *c);
 static u32 uptime_s(void);
@@ -1393,8 +1397,25 @@ static u32 parse_u(const char *s, int n);
 /* sources whose name in the mixer ("shortName", as its multiview shows it) is asked for the ON AIR tag */
 #define SN_N 15
 static const unsigned short sn_src[SN_N] = { 0, 1, 2, 3, 4, 4001, 4002, 4003, 4004, 3010, 3020, 5001, 1000, 2001, 2002 };
-struct tly { int pgm[9], pvw[9], win[4]; char ip[SW_IN][16], nm[SW_IN][32], sn[SN_N][12]; u32 got; };
+struct tly { int pgm[9], pvw[9], win[4]; char ip[SW_ALL][16], nm[SW_IN][32], sn[SN_N][12]; u32 got; };
 static int tly_has(const int *l, int v) { int i; for (i = 0; i < 9 && l[i] >= 0; i++) if (l[i] == v) return 1; return 0; }
+static int sw_src(int s) { return s < SW_IN ? 4001 + s : s - SW_IN + 1; }   /* slot -> source number in the mixer */
+static const char *src_ip(const struct tly *t, int v)   /* the camera on source v, "" = none known */
+{
+    int s;
+    for (s = 0; s < SW_ALL; s++) if (sw_src(s) == v) return t->ip[s];
+    return "";
+}
+static void wired_read(struct tly *t)
+{
+    char b[SW_WI * 17 + 4]; int i = 0, s, k;
+    if (rd_text(WIREDF, b, sizeof(b)) < 0) b[0] = 0;
+    for (s = 0; s < SW_WI; s++) {
+        while (b[i] == ' ') i++;
+        for (k = 0; b[i] && b[i] != ' ' && b[i] != '\n'; i++) if (k < 15 && (b[i] == '.' || (b[i] >= '0' && b[i] <= '9'))) t->ip[SW_IN + s][k++] = b[i];
+        t->ip[SW_IN + s][k] = 0;
+    }
+}
 static int tly_on(const struct tly *t, const int *l, int src)
 {
     int i;
@@ -1405,11 +1426,11 @@ static int tly_on(const struct tly *t, const int *l, int src)
 static int tly_text(const struct tly *t, char *b)   /* the lines after "t <uptime>" */
 {
     int s, k = 0, j;
-    for (s = 0; s < SW_IN; s++) {
+    for (s = 0; s < SW_ALL; s++) {
         if (!t->ip[s][0]) continue;
         for (j = 0; t->ip[s][j]; j++) b[k++] = t->ip[s][j];
         b[k++] = ' ';
-        b[k++] = tly_on(t, t->pgm, 4001 + s) ? 'L' : tly_on(t, t->pvw, 4001 + s) ? 'P' : 'S';
+        b[k++] = tly_on(t, t->pgm, sw_src(s)) ? 'L' : tly_on(t, t->pvw, sw_src(s)) ? 'P' : 'S';
         b[k++] = '\n';
     }
     b[k] = 0;
@@ -1492,9 +1513,10 @@ static int air_add(char *b, int k, const char *a) { while (*a && k < 40) b[k++] 
 static int air_src(const struct tly *t, int v, char *b, int k)   /* name of source v */
 {
     char p[40], nm[40]; int i;
-    if (v > 4000 && v <= 4000 + SW_IN) {
-        if (t->ip[v - 4001][0]) {
-            name_path(t->ip[v - 4001], p);
+    {
+        const char *cip = src_ip(t, v);
+        if (cip[0]) {
+            name_path(cip, p);
             if (rd_text(p, nm, 32) > 0) { for (i = 0; nm[i] && nm[i] != '\n'; i++) ; nm[i] = 0; return air_add(b, k, nm); }
         }
     }
@@ -1531,8 +1553,9 @@ static void air_text(const struct tly *t, char *b)
         s[n++] = v;
     }
     if (!n) return;
-    if (n == 1 && s[0] > 4000 && s[0] <= 4000 + SW_IN && t->ip[s[0] - 4001][0]) { for (i = 0; t->ip[s[0] - 4001][i]; i++) b[k++] = t->ip[s[0] - 4001][i]; }
-    else b[k++] = '-';
+    { const char *one = n == 1 ? src_ip(t, s[0]) : "";
+    if (one[0]) { for (i = 0; one[i]; i++) b[k++] = one[i]; }
+      else b[k++] = '-'; }
     b[k++] = '\n';
     { char w[64]; int m = air_src(t, s[0], w, 0);
       if (n > 1) { m = air_short(w, m); m = air_add(w, m, " + "); m = air_short(w, air_src(t, s[1], w, m)); }
@@ -1583,7 +1606,7 @@ static int tally_run(const char *outf, u32 secs)
 {
     static unsigned char b[16384];
     static struct tly t;
-    char conf[20], ip[20], last[SW_IN * 20], now[SW_IN * 20], line[SW_IN * 20 + 16];
+    char conf[20], ip[20], last[SW_ALL * 20], now[SW_ALL * 20], line[SW_ALL * 20 + 16];
     u32 start = now_ms(), fails = 0, scanned = 0, a = 0;
     int i;
     for (;;) {
@@ -1630,6 +1653,7 @@ static int tally_run(const char *outf, u32 secs)
                 for (i = 0; c2[i] && c2[i] != '\n' && c2[i] != ' '; i++) ;
                 c2[i] = 0;
                 if (!streq(c2, conf)) break;                    /* another address was set, or none */
+                wired_read(&t);
                 r = tly_ask(fd, "pgmTally", -1) | tly_ask(fd, "pvwTally", -1);
                 for (i = 0; i < 4; i++) r |= tly_ask(fd, "multiSourceWindowSource", i);
                 if (!slots || ms - slots >= 10000) { slots = ms; for (i = 0; i < SW_IN; i++) r |= tly_ask(fd, "ndiSource", i); for (i = 0; i < SN_N; i++) r |= tly_ask(fd, "shortName", sn_src[i]); }
@@ -1687,7 +1711,7 @@ static int tally_read(char *b, int max)   /* the camera lines, or 0 when there i
  * 'U' the mixer answers but does not have this camera */
 static int tally_of(const char *ip)
 {
-    char b[SW_IN * 20 + 16]; int i = 0, k, best = 'U';
+    char b[SW_ALL * 20 + 16]; int i = 0, k, best = 'U';
     if (!exists(SWCONF)) return 0;
     if (!tally_read(b, sizeof(b))) return 0;
     while (b[i]) {
@@ -1765,7 +1789,7 @@ static int live_sel(void) { char ip[17]; return !exists(LIVEOFF) && cur_ip(ip) &
 /* is a camera of scene n live? (scenes.txt: n|name|ip:p ip:p ...) */
 static int live_scene(int n)
 {
-    static char s[2048]; char b[SW_IN * 20 + 16]; int i = 0, k, j, e;
+    static char s[2048]; char b[SW_ALL * 20 + 16]; int i = 0, k, j, e;
     if (exists(LIVEOFF) || !exists(SWCONF) || !tally_read(b, sizeof(b)) || rd_text("/mnt/mtd/oem/etc/ptzpat/scenes.txt", s, sizeof(s)) <= 0) return 0;
     while (s[i]) {
         for (e = i; s[e] && s[e] != '\n'; e++) ;
@@ -3061,7 +3085,7 @@ static void air_render(const char *what)
 /* words for the tag; 0 = no tag */
 static int air_want(const char *sel, char *what, int max)
 {
-    char b[90], c[SW_IN * 20 + 16]; int i, k = 0;
+    char b[90], c[SW_ALL * 20 + 16]; int i, k = 0;
     if (!exists(SWCONF) || !tally_read(c, sizeof(c)) || rd_text(AIRF, b, sizeof(b)) < 3) return 0;
     for (i = 0; b[i] && b[i] != '\n'; i++) ;
     if (!b[i]) return 0;

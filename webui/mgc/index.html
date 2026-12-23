@@ -42,7 +42,7 @@
   .foot { margin:7px 16px 0; font-size:13px; color:var(--sub); letter-spacing:-.08px; line-height:1.38; }
   .group { background:var(--card); border-radius:10px; overflow:hidden; box-shadow:var(--shadow); }
   .row { position:relative; display:flex; align-items:center; gap:12px; min-height:44px; padding:11px 16px; }
-  .row + .row::before, .row + form::before { content:""; position:absolute; top:0; left:16px; right:0; border-top:.5px solid var(--sep); }
+  .row + .row::before, .row + form::before, #cc-wil + .row::before, #cc-wil .row:first-child::before { content:""; position:absolute; top:0; left:16px; right:0; border-top:.5px solid var(--sep); }
   .row .k { flex:1; min-width:0; }
   .row .v { color:var(--sub); text-align:right; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .row .sub { display:block; font-size:13px; color:var(--sub); margin-top:1px; letter-spacing:-.08px; }
@@ -280,6 +280,8 @@ span.gl,.preview span.gl{position:absolute;inset:0;padding:0;margin:0;background
     <div class="row"><span class="k">Lens Display</span><label class="sw"><input type="checkbox" id="cc-lens"><span></span></label></div>
     <div class="row tap chev" id="cc-sw"><span class="k">Vision Mixer<span class="sub">OSEE GoStream: shows which camera is live</span></span><span class="v" id="cc-swv">Not set</span></div>
     <div class="row" id="cc-tarow" style="display:none"><span class="k">Tally<span class="sub" id="cc-tasub">Live and preview tags, red frame, Live Protection</span></span><label class="sw"><input type="checkbox" id="cc-ta"><span></span></label></div>
+    <div class="row tap chev" id="cc-wi" style="display:none"><span class="k">HDMI and SDI Cameras<span class="sub">Which camera is on which mixer input</span></span><span class="v" id="cc-wiv">None</span></div>
+    <div id="cc-wil" style="display:none"></div>
     <div class="row" id="cc-lirow" style="display:none"><span class="k">Camera Lights<span class="sub">Red on air, green in preview</span></span><label class="sw"><input type="checkbox" id="cc-li"><span></span></label></div>
     <div class="row" id="cc-lgrow" style="display:none"><span class="k">Live Protection<span class="sub">Asks before a live camera moves, slower joystick and zoom</span></span><label class="sw"><input type="checkbox" id="cc-lg"><span></span></label></div>
     <div class="row"><span class="k">Slower Pan When Zoomed<span class="sub" id="cc-zsub">Joystick eases off as you zoom in</span></span><label class="sw"><input type="checkbox" id="cc-zs"><span></span></label></div>
@@ -992,7 +994,23 @@ $('cc-sw').onclick = () => {
   const v = prompt('Address of the OSEE GoStream mixer (empty = none)', swIp); if (v === null) return;
   simple('switcher&ip=' + encodeURIComponent(v.trim()), v.trim() ? 'Mixer saved' : 'Mixer removed'); setTimeout(refresh, 1500);
 };
-let swIp = '';
+let swIp = '', wired = ['', '', '', ''], wiOpen = false, wiKey = '';
+$('cc-wi').onclick = () => { wiOpen = !wiOpen; wiShow(true); };
+$('cc-wil').onchange = async e => {
+  const n = +e.target.dataset.wi, v = e.target.value; e.target.blur();
+  await simple('wired&n=' + n + '&ip=' + encodeURIComponent(v), v ? 'Input ' + n + ': ' + wiName(v) : 'Input ' + n + ': no camera'); wiKey = ''; refresh();
+};
+const wiName = ip => { const c = cams.find(x => x.ip === ip); return c ? camName(c) : ip + ' (not in the list)'; };
+function wiShow(on) {   /* cameras on the mixer's wired inputs; NDI ones are found by themselves */
+  $('cc-wi').style.display = on ? '' : 'none'; $('cc-wil').style.display = on && wiOpen ? '' : 'none';
+  $('cc-wiv').textContent = wired.map((ip, i) => ip ? (i + 1) + ': ' + wiName(ip) : '').filter(x => x).join(', ') || 'None';
+  const key = JSON.stringify([wired, cams.map(c => [c.ip, camName(c)])]);
+  if (key === wiKey || $('cc-wil').contains(document.activeElement)) return;
+  wiKey = key;
+  $('cc-wil').innerHTML = wired.map((ip, i) => '<div class="row"><span class="k">Input ' + (i + 1) + '</span><select class="in" data-wi="' + (i + 1) + '" aria-label="Camera on mixer input ' + (i + 1) + '"><option value="">No camera</option>' +
+    cams.map(c => c.ip).concat(ip && !cams.some(c => c.ip === ip) ? [ip] : []).map(a => '<option value="' + esc(a) + '"' + (a === ip ? ' selected' : '') + '>' + esc(wiName(a)) + '</option>').join('') + '</select><span class="chev"></span></div>').join('') +
+    '<div class="row"><span class="k"><span class="sub">Only for cameras on an HDMI or SDI cable. NDI cameras are found by themselves.</span></span></div>';
+}
 function ccStatus(s) {
   swIp = s.switcher || '';
   { const t = $('tly'), w = { L: 'LIVE', P: 'PREVIEW', S: 'STANDBY', U: 'NO TALLY' }[s.tally]; t.style.display = w ? '' : 'none'; t.textContent = w || ''; t.className = 'tly ' + (s.tally || ''); }
@@ -1001,6 +1019,7 @@ function ccStatus(s) {
     $('cc-tarow').style.display = swIp ? '' : 'none'; $('cc-lgrow').style.display = $('cc-lirow').style.display = on ? '' : 'none';
     if (document.activeElement !== $('cc-ta')) $('cc-ta').checked = on;
     $('cc-tasub').textContent = bad ? 'No tags and no Live Protection until the mixer answers' : 'Live and preview tags, red frame, Live Protection'; }
+  wired = s.wired || wired; wiShow(!!swIp && s.tallyon !== false);
   if (document.activeElement !== $('cc-li')) $('cc-li').checked = s.light !== false;
   if (document.activeElement !== $('cc-lg')) $('cc-lg').checked = s.liveguard !== false;
   const c = cams.find(x => x.ip === s.camera);

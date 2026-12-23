@@ -43,18 +43,24 @@ zs_save() { if [ -f /mnt/mtd/oem/etc/ptzzoomspeed.off ]; then echo 0; else echo 
 zs_get() { zs=''; [ ! -f "$1/zoomspeed" ] || read -r zs < "$1/zoomspeed"; }
 zs_set() { case "$zs" in 1) rm -f /mnt/mtd/oem/etc/ptzzoomspeed.off ;; 0) touch /mnt/mtd/oem/etc/ptzzoomspeed.off ;; esac; }
 
-# vision mixer in a backup or restore point: a file "mixer" = "<address or -> <live protection 1|0> <tally 1|0> <camera lights 1|0>".
+# vision mixer in a backup or restore point: a file "mixer" = "<address or -> <live protection 1|0> <tally 1|0> <camera lights 1|0>
+# <cameras on the wired inputs 1..4: ip or -, with commas>".
 # Tally off = the address waits in ptzswitch.off, so ptzosd sees no mixer. Older copies do not have the third value (tally
 # on then) or the file: the setting stays as it is then. Not in the location profiles.
+WIREDF=/mnt/mtd/oem/etc/ptzwired   # "<ip or -> x4": the camera on each HDMI/SDI input of the mixer, set by the user
+wi_get() { w1=-; w2=-; w3=-; w4=-; [ ! -f $WIREDF ] || read -r w1 w2 w3 w4 < $WIREDF; w1=${w1:--}; w2=${w2:--}; w3=${w3:--}; w4=${w4:--}; }
+wi_put() {   # w1..w4
+  if [ "$w1$w2$w3$w4" = ---- ]; then rm -f $WIREDF; else echo "$w1 $w2 $w3 $w4" > $WIREDF.new && mv $WIREDF.new $WIREDF; fi
+}
 mx_save() {
   m=-; t=1; g=1; l=1; w=/mnt/mtd/oem/etc/ptzswitch
   if [ -f $w ]; then read -r m < $w; elif [ -f $w.off ]; then read -r m < $w.off; t=0; fi
   [ ! -f /mnt/mtd/oem/etc/ptzlive.off ] || g=0
   [ ! -f /mnt/mtd/oem/etc/ptzlight.off ] || l=0
-  echo "${m:--} $g $t $l" > "$1/mixer"
+  wi_get; echo "${m:--} $g $t $l $w1,$w2,$w3,$w4" > "$1/mixer"
 }
 mx_set() {
-  [ -f "$1/mixer" ] || return 0; read -r m g t l < "$1/mixer"; w=/mnt/mtd/oem/etc/ptzswitch
+  [ -f "$1/mixer" ] || return 0; read -r m g t l wi < "$1/mixer"; w=/mnt/mtd/oem/etc/ptzswitch
   case "$m" in
     -) rm -f $w $w.off ;;
     ''|*[!0-9.]*) return 0 ;;
@@ -62,6 +68,10 @@ mx_set() {
   esac
   case "$g" in 1) rm -f /mnt/mtd/oem/etc/ptzlive.off ;; 0) touch /mnt/mtd/oem/etc/ptzlive.off ;; esac
   case "$l" in 1) rm -f /mnt/mtd/oem/etc/ptzlight.off ;; 0) touch /mnt/mtd/oem/etc/ptzlight.off ;; esac
+  case "$wi" in *[!0-9.,-]*) ;; *,*,*,*) IFS=, read -r w1 w2 w3 w4 <<EOF
+$wi
+EOF
+    wi_put ;; esac
 }
 
 # slow preset move (hold a number in preset mode) in a backup or restore point: a file "slowmove" = seconds, 0 = off.
@@ -280,6 +290,17 @@ case "$QUERY_STRING" in
     printf 'Content-Type: application/json\r\nCache-Control: no-store\r\n\r\n'
     if [ "$v" = 1 ]; then rm -f /mnt/mtd/oem/etc/ptzlight.off; else touch /mnt/mtd/oem/etc/ptzlight.off; fi
     echo "CAMERA LIGHTS $([ "$v" = 1 ] && echo on || echo off) (web)" >> /tmp/ptzkeys.log
+    printf '{"ok":true}'; exit 0 ;;
+  action=wired\&n=[1-4]\&ip=*)
+    # which camera is on wired input n of the mixer (HDMI or SDI); empty = none. A camera is on one input only
+    n=${QUERY_STRING#action=wired&n=}; n=${n%%&*}; v=${QUERY_STRING##*&ip=}
+    printf 'Content-Type: application/json\r\nCache-Control: no-store\r\n\r\n'
+    [ -z "$v" ] || echo "$v" | grep -q -E '^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(\.|$)){4}$' || { printf '{"ok":false,"error":"That is not an address"}'; exit 0; }
+    wi_get
+    if [ -n "$v" ]; then [ "$w1" != "$v" ] || w1=-; [ "$w2" != "$v" ] || w2=-; [ "$w3" != "$v" ] || w3=-; [ "$w4" != "$v" ] || w4=-; fi
+    case $n in 1) w1=${v:--} ;; 2) w2=${v:--} ;; 3) w3=${v:--} ;; 4) w4=${v:--} ;; esac
+    wi_put || { printf '{"ok":false,"error":"could not save"}'; exit 0; }
+    sync; echo "MIXER INPUT $n camera $([ -n "$v" ] && echo set || echo removed) (web)" >> /tmp/ptzkeys.log
     printf '{"ok":true}'; exit 0 ;;
   action=liveguard\&on=[01])
     v=${QUERY_STRING##*=}
@@ -831,6 +852,7 @@ printf '"grid":%s,"lensdisp":%s,"zoomspeed":%s,"speedpct":%s' "$(tf /mnt/mtd/oem
 tally_of "$ip"
 printf ',"tally":"%s","liveguard":%s,"light":%s,"switcher":"%s"' "$tl" "$([ -f /mnt/mtd/oem/etc/ptzlive.off ] && echo false || echo true)" "$([ -f /mnt/mtd/oem/etc/ptzlight.off ] && echo false || echo true)" "$(if [ -f $SWCONF ]; then rd $SWCONF; else rd $SWCONF.off; fi)"
 printf ',"tallyon":%s,"mixerok":%s' "$(tf $SWCONF)" "$([ "$swok" = 1 ] && echo true || echo false)"
+wi_get; printf ',"wired":["%s","%s","%s","%s"]' "${w1#-}" "${w2#-}" "${w3#-}" "${w4#-}"
 sl_get; printf ',"slowmove":%s' "$sl"
 # every camera's tracking state (written by the overlay's 2 s poll): [{"id":1,"ip":"...","t":"on|off|none"}];
 # empty when the poll has not run for 8 s
