@@ -14,7 +14,7 @@ controller on a trusted network only.
 - Export your settings on the controller's own web page, and have the manufacturer's official v0.1.9 firmware file at hand: it is the way back if something goes wrong.
 - The controller restarts, so don't do this just before an event.
 - You need a Mac with Python 3, on the same network as the controller.
-- Download `ptz-controller-addons-v1.1.11.zip` from the [latest release](https://github.com/zacstudios/ptz-controller/releases/latest) and unzip it. If macOS blocks a `.command` file: System Settings > Privacy & Security > **Open Anyway**.
+- Download `ptz-controller-addons-v1.1.12.zip` from the [latest release](https://github.com/zacstudios/ptz-controller/releases/latest) and unzip it. If macOS blocks a `.command` file: System Settings > Privacy & Security > **Open Anyway**.
 
 **Way A: install from the Mac**
 1. Right-click **Check PTZ Controller.command** and choose **Open**.
@@ -920,5 +920,7 @@ Undo: `etc/bak-light/` (ptzosd, mgc.cgi, index.html).
 ## Tally for cameras on HDMI or SDI (2026-12-23)
 
 The mixer names the camera's address only for NDI inputs. Its wired inputs (HDMI or SDI) are sources 1 to 4, so the user says which camera is there: web page, Live tab, "HDMI and SDI Cameras" (`action=wired&n=1..4&ip=`, empty = none; a camera is on one input only). Stored in `/mnt/mtd/oem/etc/ptzwired` ("<ip or -> x4"), read by `tally_run` every second (`wired_read`); those cameras then get the same lines in `/tmp/ptztally` as NDI ones, so tags, red frame, Live Protection, ON AIR and Camera Lights all follow. In backups as the fifth value of `mixer` (older versions ignore it). Not in location profiles. If a camera's address changes, choose it again. Tested against a fake mixer (cut, preview, multi-source, two sources on air); not with a real HDMI or SDI camera.
+
+Since v1.1.12 the row is hidden while no input is set. To set the first one, open `http://<controller address>/?wired`; once a camera is chosen the row stays on the page. Only the page changed.
 
 Undo: `etc/bak-wired/` (ptzosd, mgc.cgi, index.html).

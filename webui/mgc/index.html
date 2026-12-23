@@ -1019,7 +1019,7 @@ function ccStatus(s) {
     $('cc-tarow').style.display = swIp ? '' : 'none'; $('cc-lgrow').style.display = $('cc-lirow').style.display = on ? '' : 'none';
     if (document.activeElement !== $('cc-ta')) $('cc-ta').checked = on;
     $('cc-tasub').textContent = bad ? 'No tags and no Live Protection until the mixer answers' : 'Live and preview tags, red frame, Live Protection'; }
-  wired = s.wired || wired; wiShow(!!swIp && s.tallyon !== false);
+  wired = s.wired || wired; wiShow(!!swIp && s.tallyon !== false && (wired.some(x => x) || /[?&]wired\b/.test(location.search)));   /* hidden unless in use; open /?wired to set one */
   if (document.activeElement !== $('cc-li')) $('cc-li').checked = s.light !== false;
   if (document.activeElement !== $('cc-lg')) $('cc-lg').checked = s.liveguard !== false;
   const c = cams.find(x => x.ip === s.camera);
