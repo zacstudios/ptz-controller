@@ -14,7 +14,7 @@ controller on a trusted network only.
 - Export your settings on the controller's own web page, and have the manufacturer's official v0.1.9 firmware file at hand: it is the way back if something goes wrong.
 - The controller restarts, so don't do this just before an event.
 - You need a Mac with Python 3, on the same network as the controller.
-- Download `ptz-controller-addons-v1.1.12.zip` from the [latest release](https://github.com/zacstudios/ptz-controller/releases/latest) and unzip it. If macOS blocks a `.command` file: System Settings > Privacy & Security > **Open Anyway**.
+- Download `ptz-controller-addons-v1.1.13.zip` from the [latest release](https://github.com/zacstudios/ptz-controller/releases/latest) and unzip it. If macOS blocks a `.command` file: System Settings > Privacy & Security > **Open Anyway**.
 
 **Way A: install from the Mac**
 1. Right-click **Check PTZ Controller.command** and choose **Open**.
@@ -936,7 +936,7 @@ For another router or network, or a new DHCP lease. `find_run`, a process of its
 - Mixer: searched on the controller's own network first, then on the camera's. After two failed tries when its saved address belongs to another network, else after about 20 s; again every 20 s ten times, then every 5 min.
 - Limits: a device with a fixed address of the old network cannot be found. The mixer's NDI inputs may have to be chosen again on the mixer.
 - Off: `touch /mnt/mtd/oem/etc/ptzfind.off`, then restart.
-- Tests: `-DFIND_TEST -DFIND_FAKE '-DFINDSEL="sel"' '-DARPF="arp"'` builds a `ptzosd findtest <seconds>` that works only in the current folder (`devices.db`, `etc/`, `net/<ip>` = "<mac> <name>"). Tested so: move, both moved, swap, shared MAC, stranger at the address, same names, address taken, power cut. Not yet with a real camera.
+- Tests: `-DFIND_TEST -DFIND_FAKE '-DFINDSEL="sel"' '-DARPF="arp"'` builds a `ptzosd findtest <seconds>` that works only in the current folder (`devices.db`, `etc/`, `net/<ip>` = "<mac> <name>"). Tested so: move, both moved, swap, shared MAC, stranger at the address, same names, address taken, power cut. With a real camera (2026-12-24): its address was changed and changed back; both times the list followed by itself, the first time in 13 s, with the picture back after 35 s.
 
 Undo: `ptzosd.bak-find` (project folder and /mnt/mtd/oem/bin), then restart the overlay.
 
