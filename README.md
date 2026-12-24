@@ -924,3 +924,61 @@ The mixer names the camera's address only for NDI inputs. Its wired inputs (HDMI
 Since v1.1.12 the row is hidden while no input is set. To set the first one, open `http://<controller address>/?wired`; once a camera is chosen the row stays on the page. Only the page changed.
 
 Undo: `etc/bak-wired/` (ptzosd, mgc.cgi, index.html).
+
+## Cameras and mixer that come back with another address (2026-12-24)
+
+For another router or network, or a new DHCP lease. `find_run`, a process of its own started by the overlay, asks every camera in the list for its name (every 20 s; every 3 s while one is missing).
+
+- Known by: `/mnt/mtd/oem/etc/ptzfind`, one line per camera, "<id> <ip> <mac or -> <name>", learned while it answers. At first the names come from `ptzprof/cams`. The MAC address decides when it is unique; a router may answer for other devices with its own MAC address, so one that shows up at two addresses is ignored. Otherwise the name decides, if only one camera has it. **Give every camera its own name.**
+- Search: port 80 on the controller's own network (up to 4 x 256 addresses), then the addresses in `/tmp/ptztally` on other networks. Every 15 s for the first 12 searches, then every 5 min; at once when the controller itself gets another address.
+- Found: files `ptzpat/<ip>_*`, `ptzalign/<ip>`, scenes, `ptzwired` and `ptzprof/cams` follow, the controller program gets the new address (socket cmd 2, live), then the camera that was selected is selected again. Files of an earlier camera at that address go to `etc/ptzpat-old/`. Swapped addresses: one camera waits at 192.0.2.<id>. `ptzfind.move` lets a move cut short by a power loss resume. Not while a pattern or patrol plays or is recorded, or a profile is written. Logged in the crash log ("camera 1 moved from ... to ...").
+- An address edited by the user is left alone and learned afresh. Another camera at the old address is taken as a replacement after 12 searches without a result, never when it is one of the others in the list.
+- Mixer: searched on the controller's own network first, then on the camera's. After two failed tries when its saved address belongs to another network, else after about 20 s; again every 20 s ten times, then every 5 min.
+- Limits: a device with a fixed address of the old network cannot be found. The mixer's NDI inputs may have to be chosen again on the mixer.
+- Off: `touch /mnt/mtd/oem/etc/ptzfind.off`, then restart.
+- Tests: `-DFIND_TEST -DFIND_FAKE '-DFINDSEL="sel"' '-DARPF="arp"'` builds a `ptzosd findtest <seconds>` that works only in the current folder (`devices.db`, `etc/`, `net/<ip>` = "<mac> <name>"). Tested so: move, both moved, swap, shared MAC, stranger at the address, same names, address taken, power cut. Not yet with a real camera.
+
+Undo: `ptzosd.bak-find` (project folder and /mnt/mtd/oem/bin), then restart the overlay.
+
+## Lens display stays up during a camera change (2026-12-24, installed)
+- Before: the zoom, focus and exposure panels vanished when another camera was chosen and came back with its values about a
+  second later. Now they stay (`lens_waiting`; hidden after 3 s without an answer) and at once show the new camera's last known
+  values in grey, from /tmp/ptzlens.<ip>. When it answers they get their colours and glide to the real values. A camera not
+  seen since the controller started shows "--" and no markers instead. Never a glide from the old camera's values.
+- The new camera's lens values are asked for at once, then every 0.3 s until they arrive. The grid is untouched.
+- Measured on the controller screen before this change: at a camera change the three panels were gone for 0.3 to 0.9 s; at a
+  live / preview change the name panel was wiped about 0.1 s before the new one was drawn, and the grid's ends under the red
+  frame came back a step late.
+- Name panel, ON AIR tag and tracking panel now change without a wipe: the new picture is made first, then only the pixels that
+  differ are written (`swap_show`). The grid's ends come back in the same step as the red frame goes (`grid_put`).
+- Undo: `ptzosd.c.bak-lens`, `ptzosd.bak-lens`. Also on the controller: /mnt/mtd/oem/bin/ptzosd.bak-lens.
+
+## No blink when the clock is set after a start (2026-12-24, installed)
+- The controller has no clock battery. About 56 s after a start its clock jumps from 1970 to the real time. Seen on the controller:
+  the zoom panel was gone and the name panel changed for about 2 s, and the mixer connection was dropped for about 1 s, because
+  all recent readings looked years old.
+- `now_ms` now counts from the start of the controller (CLOCK_MONOTONIC). Ages of files go through `age_of`, which corrects times
+  from before the jump. Not covered: the button hook (`ptzkeys.c`) still uses the clock while a pattern is recorded.
+- Checked with a restart: panels, name panel and mixer connection stay through the clock change. The camera's video connection is still
+  reopened about 6 s after it (about 0.3 s; seen at two starts, not by ptzosd's own video check, which logs it).
+- Undo: `ptzosd.c.bak-clock`, `ptzosd.bak-clock` (also /mnt/mtd/oem/bin/ptzosd.bak-clock on the controller).
+
+## A pattern keeps its own dial speeds (2026-12-24, tried and WITHDRAWN)
+- DO NOT INSTALL as it is. Installed 17:28, withdrawn 17:36: about three minutes later the controller program (`keyboard`) had stopped answering
+  /tmp/Server.sock (its thread sat in select() on a connection that was closed, 11 more waiting). `ptzosd dot` then hung in connect(), with it the
+  watchdog, so a stopped `qt` was not started again. Only a restart of the controller clears it. Suspected: command 53, first used here; not
+  proven (Patrol 1 and test frames ran at the same time). Command 56 alone has been in use before without this.
+- Before another try: connect() in `srv_call` must not be able to block (non-blocking or from a child), and the cause must be known.
+- Code kept as `ptzosd.c.try-patspeed` / `ptzosd.try-patspeed`; `ptzosd.c` and `ptzosd` are the version before. The web page's delete of `.spd` stays.
+- The controller program multiplies every stick frame by the PAN dial (1-8) and uses the ZOOM dial for the twist and ZOOM keys (read in its
+  code: value / 8). The recording holds only the frames, so with other dials a pattern ended elsewhere.
+- Recording now also keeps `<ip>_<n>.spd` beside the `.rec`: "<ms> <pan><zoom>", the first line at the start, one more for every dial change.
+  Backups, profiles and address changes take it along (whole folder / every `<ip>_` file); the web page's delete removes it.
+- Playing: the player writes the speeds it needs to `/tmp/ptzplay.spd` (with its pid); `speed_tick` (was `zoom_slow_tick`) in the dot daemon
+  sends them (socket command 53 pan, 56 zoom) and the panel's own again when the pattern ends or is stopped. Same on a live camera.
+- A dial turned while a pattern plays counts afterwards; the pattern's speed is set again after about 0.15 s. A movement that starts in that gap
+  keeps the wrong speed until the next one.
+- Older recordings have no `.spd`: they play with the dials as before. Record them again. Patrols are not affected by the dials.
+- Tested on the Mac with a simulated controller program and camera (10 cases; old code ended 25-75 % off in five). The recording on the real camera kept its speeds; playback was
+  not proven there.
+- Undo: `ptzosd.c.bak-patspeed`, `ptzosd.bak-patspeed`, `webui/mgc.cgi.bak-patspeed`. `controller-backup` still holds the installed version.

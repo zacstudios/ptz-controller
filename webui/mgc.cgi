@@ -561,7 +561,7 @@ case "$QUERY_STRING" in
     n=$(printf '%s' "$body" | sed -n 's/.*&n=\([0-9]*\).*/\1/p')
     case "$ip" in ''|*[!0-9.]*) printf '{"ok":false,"error":"bad camera address"}'; exit 0 ;; esac
     case "$n" in [1-9]|10) ;; *) printf '{"ok":false,"error":"number must be 1 to 10"}'; exit 0 ;; esac
-    rm -f "/mnt/mtd/oem/etc/ptzpat/${ip}_$n.rec" "/mnt/mtd/oem/etc/ptzpat/${ip}_$n.sta" "/mnt/mtd/oem/etc/ptzpat/${ip}_$n.ext"; sync
+    rm -f "/mnt/mtd/oem/etc/ptzpat/${ip}_$n.rec" "/mnt/mtd/oem/etc/ptzpat/${ip}_$n.sta" "/mnt/mtd/oem/etc/ptzpat/${ip}_$n.ext" "/mnt/mtd/oem/etc/ptzpat/${ip}_$n.spd"; sync
     echo "PATTERN $n deleted for $ip (web)" >> /tmp/ptzkeys.log
     printf '{"ok":true}'; exit 0 ;;
   action=learnpresets|action=presetrestore)

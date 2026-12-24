@@ -42,6 +42,7 @@ static long sys(long n, long a, long b, long c, long d, long e, long f)
 #define SYS_unlink 10
 #define SYS_mkdir 39
 #define SYS_gettimeofday 78
+#define SYS_clock_gettime 263
 #define LOCK "/tmp/ptzosd.lock"
 #define NEXT "/tmp/ptzosd.next"
 #define HOLD "/tmp/ptzhold"   /* exists while F1/F2 is held down (made by the button hook) */
@@ -550,7 +551,11 @@ static void remember(const char *url, int on)
  * (it connected to a camera). The clock restarts at 0 every boot, so times are only compared
  * for equality, never for newer/older. */
 #define LASTDEV "/mnt/mtd/param/config/LastConnectDev"
+#ifdef FIND_TEST
+#define SELFILE "ptzsel"
+#else
 #define SELFILE "/tmp/ptzsel"
+#endif
 static long mtime_of(const char *p)
 {
     long st[26];   /* struct stat64 (104 bytes), st_mtime at byte 80 */
@@ -762,7 +767,12 @@ void *memcpy(void *d, const void *s, unsigned int n) { unsigned char *a = d; con
 void *memset(void *d, int c, unsigned int n) { unsigned char *a = d; while (n--) *a++ = (unsigned char)c; return d; }
 void *memmove(void *d, const void *s, unsigned int n) { unsigned char *a = d; const unsigned char *b = s; if (a < b) while (n--) *a++ = *b++; else { a += n; b += n; while (n--) *--a = *--b; } return d; }
 #include "camdb.h"
+#ifdef FIND_TEST   /* "ptzosd findtest" in a folder of its own: never the real camera list or controller program */
+#define DEVDB "devices.db"
+#define FIND_ETC "etc/"
+#else
 #define DEVDB "/mnt/mtd/param/config/devices.db"
+#endif
 static unsigned char edb[65536];
 static int json_mode;
 static void outu(u32 v);
@@ -876,6 +886,9 @@ static int cam_tell(u32 cmd, u32 id)
     unsigned char r[92];
     int i = camdb_find(id), k;
     if (i < 0) return -1;
+#ifdef FIND_TEST
+    return -1;
+#endif
     for (k = 0; k < 92; k++) r[k] = 0;
     ((u32 *)r)[0] = cdb.c[i].id; ((u32 *)r)[1] = cdb.c[i].type; ((u32 *)r)[6] = cdb.c[i].port;
     for (k = 0; k < 15 && cdb.c[i].ip[k]; k++) r[8 + k] = (unsigned char)cdb.c[i].ip[k];
@@ -996,9 +1009,9 @@ static u32 udiv(u32 a, u32 b)   /* no libgcc here: shift-subtract division */
 static unsigned char patbuf[8 + PAT_MAX * 10];
 static u32 now_ms(void)
 {
-    long tv[2];
-    sys(SYS_gettimeofday, (long)tv, 0, 0, 0, 0, 0);
-    return (u32)tv[0] * 1000 + (u32)(((unsigned long long)(u32)tv[1] * 4294968ULL) >> 32);
+    long ts[2];   /* CLOCK_MONOTONIC: the clock itself jumps when the time arrives from the internet */
+    sys(SYS_clock_gettime, 1, (long)ts, 0, 0, 0, 0);
+    return (u32)ts[0] * 1000 + (u32)(((unsigned long long)(u32)ts[1] * 4295ULL) >> 32);
 }
 static int pat_preset(int n) { return n >= 10 ? 90 : 90 + n; }
 static int pat_path(int n, char *p)   /* PAT_DIR/<ip>_<n>.rec for the selected camera */
@@ -1234,10 +1247,19 @@ static int track_read(const char *ip)
 /* "ptzosd trackpoll": read the selected camera's state into /tmp/ptztrack.<ip> (run every ~2 s by the
  * banner process). Skipped for 4 s after an F1/F2 wrote the file, so a slow camera cannot flip it back. */
 /* camera's own name (param.cgi?get_device_conf, devname="..."), printable ASCII only; length or -1 */
+#ifndef FIND_PORT
+#define FIND_PORT 80
+#endif
+static int rd_text(const char *p, char *b, int max);
 static int name_read(const char *ip, char *nm, int max)
 {
+#ifdef FIND_FAKE   /* tests: net/<ip> holds "<mac> <name>" */
+    char fp[24] = "net/", ft[60]; int fi; for (fi = 0; ip[fi]; fi++) fp[4 + fi] = ip[fi]; fp[4 + fi] = 0;
+    if (rd_text(fp, ft, sizeof(ft)) < 19) return -1;
+    for (fi = 0; ft[18 + fi] && ft[18 + fi] != '\n' && fi < max - 1; fi++) nm[fi] = ft[18 + fi]; nm[fi] = 0; return fi;
+#endif
     static char rep[2000];
-    int n = http_req(0, ip, 80, "/cgi-bin/param.cgi?get_device_conf", "", "", rep, sizeof(rep)), i, k = 0;
+    int n = http_req(0, ip, FIND_PORT, "/cgi-bin/param.cgi?get_device_conf", "", "", rep, sizeof(rep)), i, k = 0;
     const char *key = "devname=\"";
     for (i = 0; i < n; i++) {
         int j = 0;
@@ -1377,7 +1399,11 @@ static int lens_poll(void)
  * multiSourceWindowSource the sources in the multi-window picture (5001).
  * TALLYF: "t <uptime>", then "<camera ip> <L|P|S>" per NDI input and per
  * wired input with a camera set in WIREDF: live, preview, standby. */
+#ifdef FIND_TEST
+#define SWCONF "ptzswitch"
+#else
 #define SWCONF "/mnt/mtd/oem/etc/ptzswitch"
+#endif
 #define TALLYF "/tmp/ptztally"
 #define HOMEF "/tmp/ptzhomefix"                 /* exists while CALL HOME needs the noted home position (for the button hook) */
 #define LIVEF "/tmp/ptzlive"                    /* exists while the selected camera is live (for the button hook) */
@@ -1393,6 +1419,7 @@ static int rd_text(const char *p, char *b, int max);
 static void wr_text(const char *p, const char *a, const char *b, const char *c);
 static u32 uptime_s(void);
 static u32 now_ms(void);
+static long age_of(long t);
 static u32 parse_u(const char *s, int n);
 /* sources whose name in the mixer ("shortName", as its multiview shows it) is asked for the ON AIR tag */
 #define SN_N 15
@@ -1575,6 +1602,8 @@ static void sw_addr(struct sa4 *sa, u32 a)   /* a: a.b.c.d with a in the top byt
     sa->fam = 2; sa->port = (unsigned short)(((SW_PORT & 255) << 8) | (SW_PORT >> 8));
     sa->addr = (a >> 24) | (((a >> 16) & 255) << 8) | (((a >> 8) & 255) << 16) | ((a & 255) << 24);
 }
+static int find_run(u32 secs);
+static u32 net_own(u32 *mask);
 /* the mixer got another address: look for its port on the network of `near` (about 3 s); 0 = not found */
 static u32 sw_scan(u32 near)
 {
@@ -1607,7 +1636,7 @@ static int tally_run(const char *outf, u32 secs)
     static unsigned char b[16384];
     static struct tly t;
     char conf[20], ip[20], last[SW_ALL * 20], now[SW_ALL * 20], line[SW_ALL * 20 + 16];
-    u32 start = now_ms(), fails = 0, scanned = 0, a = 0;
+    u32 start = now_ms(), fails = 0, scanned = 0, scans = 0, a = 0;
     int i;
     for (;;) {
         long fd, tv[2], r; long long v;
@@ -1630,10 +1659,14 @@ static int tally_run(const char *outf, u32 secs)
         if (sys(SYS_connect, fd, (long)&sa, sizeof(sa), 0, 0, 0) < 0) {
             sys(SYS_close, fd, 0, 0, 0, 0, 0);
             a = 0; fails++;
-            if (fails >= 6 && (!scanned || now_ms() - scanned > 300000)) {   /* about 20 s: another address? then every 5 min */
-                char cip[17];
-                scanned = now_ms();
-                a = sw_scan(cur_ip(cip) && ipv4(cip) >= 0 ? (u32)ipv4(cip) : (u32)v);
+            /* another address? after about 20 s, or at once when it belongs to another network than the controller is on now
+             * (new router); then every 20 s for a few minutes (it may still be starting), then every 5 min */
+            u32 own = net_own(0);
+            if (fails >= (own && ((own ^ (u32)v) & 0xffffff00) ? 2 : 6) && (!scanned || now_ms() - scanned > (scans < 10 ? 20000 : 300000))) {
+                char cip[17]; u32 near = cur_ip(cip) && ipv4(cip) >= 0 ? (u32)ipv4(cip) : (u32)v;
+                scanned = now_ms(); scans++;
+                a = own ? sw_scan(own) : 0;
+                if (!a && ((near ^ own) & 0xffffff00)) a = sw_scan(near);   /* the camera's network, if that is another one */
                 if (a) continue;
             }
             msleep(2500);
@@ -1670,7 +1703,7 @@ static int tally_run(const char *outf, u32 secs)
             }
             if (ms - rx > 4000) break;
             if (t.got != 0x3f && ((t.got & 3) != 3 || ms - began < 2000)) continue;   /* all inputs known (or it has fewer) */
-            fails = 0;
+            fails = scans = 0;
             if (!saved) {   /* it speaks the mixer's language: keep the address if it is a new one */
                 saved = 1; ip_text(a, ip);
                 if (!secs && !streq(ip, conf) && exists(SWCONF) /* not switched off meanwhile */) { wr_text(SWCONF, ip, "\n", 0); for (i = 0; (conf[i] = ip[i]); i++) ; logres("SWITCHER found at a new address\n"); }
@@ -1835,11 +1868,10 @@ static void live_say(const char *what, int n)   /* "Press 3 again for preset 3" 
 static int track_store(const char *ip, int iplen, int on)
 {
     char p[40], c = 0;
-    long f, mt, now;
+    long f, mt;
     if (!state_path(ip, iplen, p)) return 1;
     mt = mtime_of(p);
-    { long tv[2]; sys(SYS_gettimeofday, (long)tv, 0, 0, 0, 0, 0); now = tv[0]; }   /* (no time() syscall on EABI) */
-    if (mt >= 0 && now - mt < 4) return 0;
+    if (mt >= 0 && age_of(mt) < 4) return 0;
     f = sys(SYS_open, (long)p, 0, 0, 0, 0, 0);
     if (f >= 0) { sys(SYS_read, f, (long)&c, 1, 0, 0, 0); sys(SYS_close, f, 0, 0, 0, 0, 0); }
     if (c == (on ? '1' : '0')) return 0;
@@ -2767,7 +2799,11 @@ static int already_running(void)
 
 
 /* ---- watchdog + persistent crash log ---- */
+#ifdef FIND_TEST
+#define CRASHLOG "log"
+#else
 #define CRASHLOG "/mnt/mtd/param/ptzcrash.log"
+#endif
 #define CRASHOLD "/mnt/mtd/param/ptzcrash.log.old"
 #define BOOTCNT  "/mnt/mtd/param/ptzboot.count"
 static char kbuf[16384];
@@ -2953,9 +2989,33 @@ static void grid_build(u32 xres, u32 yres)
     for (t = 0; t < 40; t++) { if (t == 20 || t == 21) continue; gadd(cx, cy - 20 + t); gadd(cx + 1, cy - 20 + t); }
 }
 
+#define CLR 0x00000001   /* "make see-through" (hides the text under it); 0 = leave alone */
+/* one grid pixel, only if the screen is empty (see-through) there: the screen program's text always wins */
+static void grid_put(int k, u32 xres, u32 yoff, u32 gyres)
+{
+    volatile u32 *q = (volatile u32 *)(fb + (yoff + gys[k]) * pitch + gxs[k] * 4);
+    if (*q == GRIDC || (*q >> 24) != 0 || *q == CLR) return;
+    if (gys[k] + 72 >= gyres && gxs[k] >= 6 && gxs[k] + 6 < xres) {   /* bottom strip: keep clear of text */
+        int d;
+        for (d = -6; d <= 6; d++) { u32 v = q[d]; if ((v >> 24) && !OURS(v)) return; }
+    }
+    *q = GRIDC;
+}
+/* a panel changes its picture: write only the pixels that differ, nothing is wiped in between (no blink) */
+static void swap_show(const u32 *old, const u32 *nw, u32 *sv, int bw, int bh, int sx, int sy)
+{
+    int x, y, i = 0, g = exists(GRID);
+    for (y = 0; y < bh; y++) for (x = 0; x < bw; x++, i++) {
+        volatile u32 *q; u32 o = old[i], v = nw[i], c;
+        if (o == v) continue;
+        q = (volatile u32 *)(fb + (sy + y) * pitch + (sx + x) * 4); c = *q;
+        if (v) { if (c != v) { if (!(o && c == o)) sv[i] = c; *q = v; } }
+        else if (c == o) *q = sv[i] == GRIDC && !g ? 0 : sv[i];
+    }
+}
 /* red frame, 8 px, round the whole picture; only over see-through pixels and the grid */
 #define FRW 8
-static void frame_tick(u32 xres, u32 yres, u32 yoff, int on, int full)
+static void frame_tick(u32 xres, u32 yres, u32 yoff, int on, int full, int grid)
 {
     static int shown; u32 x, y;
     if (!on && !shown) return;
@@ -2975,6 +3035,11 @@ static void frame_tick(u32 xres, u32 yres, u32 yoff, int on, int full)
             if (on) { if (!(v >> 24) || v == GRIDC) *q = FRAMEC; }
             else if (v == FRAMEC) *q = 0;
         }
+    if (!on && grid) {   /* the grid's ends that were under the frame: back at once */
+        int k;
+        for (k = 0; k < gn; k++)
+            if (gys[k] < FRW || gys[k] >= yres - FRW || gxs[k] < FRW || gxs[k] >= xres - FRW) grid_put(k, xres, yoff, yres);
+    }
     shown = on;
 }
 #define BW 264      /* mode label: same panel, top (y 16) and height as zoom and tracking */
@@ -2984,7 +3049,6 @@ static u32 banc[10][BW * BH], bsaved[BW * BH];
 #define NSW 640
 #define NSH 56
 #define NSY 650          /* strip top on the 720-line screen; the ID/IP text sits at about 665..695 */
-#define CLR 0x00000001   /* "make see-through" (hides the text under it); 0 = leave alone */
 static u32 nbuf[NSW * NSH], nsaved[NSW * NSH];
 static int twidth(int fi, const char *s, int track)
 {
@@ -3097,7 +3161,12 @@ static int air_want(const char *sel, char *what, int max)
 }
 static void air_tick(u32 yoff, int show, const char *what, int full)
 {
-    static int shown; static char cur_t[64]; u32 x, y, i;
+    static int shown; static char cur_t[64]; u32 x, y, i; static u32 old[AIW * AIH];
+    if (shown && show && !streq(what, cur_t)) {   /* other words */
+        for (i = 0; i < AIW * AIH; i++) old[i] = aibuf[i];
+        for (i = 0; what[i] && i < 63; i++) cur_t[i] = what[i]; cur_t[i] = 0;
+        air_render(cur_t); swap_show(old, aibuf, aisaved, AIW, AIH, 24, (int)(yoff + AIY));
+    }
     if (shown && (!show || !streq(what, cur_t))) {
         for (i = 0, y = 0; y < AIH; y++) for (x = 0; x < AIW; x++, i++) {
             volatile u32 *q = (volatile u32 *)(fb + (yoff + AIY + y) * pitch + (24 + x) * 4);
@@ -3172,7 +3241,7 @@ static void trk_key(char *key)
     if (n < 3 || b[0] != 't') return;
     b[n] = 0;
     for (i = 2; b[i] >= '0' && b[i] <= '9'; i++) t = t * 10 + (b[i] - '0');
-    if (now_s() - t > 8) return;
+    if (age_of(t) > 8) return;
     while (b[i] && b[i] != '\n') i++;
     while (b[i] == '\n' && k < 5 * 3) {
         u32 id = 0; char ip[16]; int j = 0;
@@ -3195,9 +3264,9 @@ static void trk_key(char *key)
                     if (c == '0' || c == '1') st = c;
                 }
                 for (j = 0; ip[j]; j++) seen[m].ip[j] = ip[j];
-                seen[m].ip[j] = 0; seen[m].st = st; seen[m].t = now_s();
+                seen[m].ip[j] = 0; seen[m].st = st; seen[m].t = (long)uptime_s();
             } else {   /* one lost message is not "no answer": keep the last state for 6 s */
-                st = streq(ip, seen[m].ip) && now_s() - seen[m].t < 6 ? seen[m].st : '-';
+                st = streq(ip, seen[m].ip) && (long)uptime_s() - seen[m].t < 6 ? seen[m].st : '-';
             }
             key[k++] = id >= 1 && id <= 9 ? (char)('0' + id) : '+';
             key[k++] = st;
@@ -3288,17 +3357,20 @@ static void focus_grid(void)
         if (*p) *p = pblend(GRIDC, *p);
     }
 }
+#define LENS_WAIT 255          /* as focus or exposure mode: another camera was chosen, its values are not here yet */
+#define LENS_DIM  0xff8a93a0
+static int lens_old;        /* draw the values grey: the last known ones, the camera has not confirmed them yet */
 static void focus_render(u32 fm, u32 fp)
 {
-    u32 white = 0xffffffff, amber = 0xfff2b21c, c = fm == 3 ? amber : white;
+    u32 white = 0xffffffff, amber = 0xfff2b21c, c = fm == LENS_WAIT || lens_old ? LENS_DIM : fm == 3 ? amber : white;
     int i, cx = OFW / 2, top = 84, len = OFH - 156, my;
     char n[8];
     static u32 base[OFW * OFH]; static int bm = -1, bg = -1;   /* the parts that stay the same, for this mode and grid */
-    if (bm == (int)fm && bg == foc_grid) { for (i = 0; i < OFW * OFH; i++) ofbuf[i] = base[i]; goto moving; }
+    if (bm == (int)(fm | (u32)lens_old << 8) && bg == foc_grid) { for (i = 0; i < OFW * OFH; i++) ofbuf[i] = base[i]; goto moving; }
     for (i = 0; i < OFW * OFH; i++) ofbuf[i] = 0;
     ob_rbox(ofbuf, OFW, OFH, 0, 0, OFW, OFH, 12, PLATE);
     focus_grid();
-    ob_tag(ofbuf, OFW, OFH, 12, 10, OFW - 24, fm == 3 ? "MF" : "AF", c);
+    ob_tag(ofbuf, OFW, OFH, 12, 10, OFW - 24, fm == LENS_WAIT ? "--" : fm == 3 ? "MF" : "AF", c);
     ob_rect(ofbuf, OFW, OFH, cx - 9, 58, 18, 4, white); ob_rect(ofbuf, OFW, OFH, cx - 2, 51, 4, 18, white);   /* + far */
     ob_rect(ofbuf, OFW, OFH, cx - 1, top, 3, len + 3, white);                                                  /* scale */
     for (i = 0; i <= 8; i++) {
@@ -3307,8 +3379,9 @@ static void focus_render(u32 fm, u32 fp)
     }
     ob_rect(ofbuf, OFW, OFH, cx - 9, top + len + 20, 18, 4, white);                                           /* - near */
     for (i = 0; i < OFW * OFH; i++) base[i] = ofbuf[i];
-    bm = (int)fm; bg = foc_grid;
+    bm = (int)(fm | (u32)lens_old << 8); bg = foc_grid;
 moving:
+    if (fm == LENS_WAIT) return;
     if (fp < FOC_LO) fp = FOC_LO;
     if (fp > FOC_HI) fp = FOC_HI;
     my = top + (int)udiv((FOC_HI - fp) * (u32)len, FOC_HI - FOC_LO) + 1;   /* far at the top */
@@ -3317,12 +3390,14 @@ moving:
     utoa(fp, n);
     ob_text(ofbuf, OFW, OFH, F_MED, n, cx, OFH - 18, c);
 }
-static void expo_render(u32 ae, u32 eo, u32 el, int px)   /* px: pointer offset from -7, in pixels (glides) */
+static void expo_render(u32 ae, u32 eo, u32 el, int px)   /* px: pointer offset from -7, in pixels (glides); < 0: waiting, no pointer */
 {
     u32 white = 0xffffffff, amber = 0xfff2b21c;
     int i, x0 = 100, st = 20, ln = 32, lv = (ae == 0 && eo == 2 && el <= 14) ? (int)el : 7;
     const char *tag = ae == 0 ? "AE" : ae == 3 ? "M" : ae == 10 ? "SHUT" : ae == 11 ? "IRIS" : ae == 13 ? "BRT" : "AE?";
     u32 c = (ae != 0 || lv != 7) ? amber : white;
+    if (lens_old) c = LENS_DIM;
+    if (px < 0) { tag = "--"; c = LENS_DIM; }
     static const char *lab[5] = { "-6", "-3", "0", "+3", "+6" };
     for (i = 0; i < OEW * OEH; i++) oebuf[i] = 0;
     if (ae != 0) {   /* compensation only applies in auto exposure: just the mode tag */
@@ -3340,11 +3415,12 @@ static void expo_render(u32 ae, u32 eo, u32 el, int px)   /* px: pointer offset 
         ob_rect(oebuf, OEW, OEH, x0 + i * st - 1, ln - th, 3, th, white);
     }
     for (i = 0; i < 5; i++) ob_text(oebuf, OEW, OEH, F_SML, lab[i], x0 + (1 + 3 * i) * st, 20, white);
+    if (px < 0) return;
     for (i = 0; i < 11; i++) ob_rect(oebuf, OEW, OEH, x0 + px - i, ln + 5 + i, 2 * i + 1, 1, c);   /* pointer */
 }
-static void zoom_render(u32 zp)
+static void zoom_render(u32 zp)   /* ~0: waiting, no marker */
 {
-    u32 white = 0xffffffff;
+    u32 white = 0xffffffff, c = lens_old ? LENS_DIM : white;
     int i, x0 = 58, len = 208, mx;
     char n[8];
     static u32 base[OZW * OZH]; static int ready;   /* the parts that never change are drawn once */
@@ -3358,13 +3434,18 @@ static void zoom_render(u32 zp)
     for (i = 0; i < OZW * OZH; i++) base[i] = ozbuf[i];
     ready = 1;
 moving:
+    if (zp == ~0u) {
+        ob_rect(ozbuf, OZW, OZH, 318, 12, 2, 28, 0x66ffffff);
+        ob_text(ozbuf, OZW, OZH, F_MED, "Z --", 360, 35, LENS_DIM);
+        return;
+    }
     if (zp > ZOOM_MAX) zp = ZOOM_MAX;
     mx = x0 + 2 + (int)udiv(zp * (u32)len, ZOOM_MAX);
     ob_rbox(ozbuf, OZW, OZH, mx - 8, 7, 17, 39, 6, 0xff0c0e12);
-    ob_rbox(ozbuf, OZW, OZH, mx - 6, 9, 13, 35, 5, white);
+    ob_rbox(ozbuf, OZW, OZH, mx - 6, 9, 13, 35, 5, c);
     ob_rect(ozbuf, OZW, OZH, 318, 12, 2, 28, 0x66ffffff);   /* divider */
     n[0] = 'Z'; n[1] = ' '; utoa((zp * 99) >> 14, n + 2);   /* 0..99 like a camcorder */
-    ob_text(ozbuf, OZW, OZH, F_MED, n, 360, 35, white);
+    ob_text(ozbuf, OZW, OZH, F_MED, n, 360, 35, c);
 }
 /* put buffer nw on screen where cur is shown now; changes only the pixels that differ (no flicker).
  * sv keeps what was under each pixel; pixels the screen program painted over are drawn again. */
@@ -3421,6 +3502,15 @@ static u32 cpbuf[CPW * CPH], cpcur[CPW * CPH], cpsaved[CPW * CPH];
 #define TBY0 6
 #define TBY1 54
 static u32 tbsave[(TBY1 - TBY0) * TBX];
+/* The controller has no clock battery: it starts in 1970 and jumps to the real time about a minute later. Seconds since clock
+ * time t (a file's, or one written in a file), also when t is from before that jump and it is now after it. */
+static long clk0;   /* clock minus uptime when the overlay started; its children know it too */
+static long age_of(long t)
+{
+    long now = now_s();
+    if (clk0 && clk0 < 1500000000L && now >= 1600000000L && t >= 0 && t < 1600000000L) t += now - (long)uptime_s() - clk0;
+    return now - t;
+}
 static long now_s(void) { long tv[2]; sys(SYS_gettimeofday, (long)tv, 0, 0, 0, 0, 0); return tv[0]; }
 static int fresh(const char *ip, int secs)   /* camera answered the poll within secs */
 {
@@ -3429,7 +3519,7 @@ static int fresh(const char *ip, int secs)   /* camera answered the poll within 
     for (j = 0; ip[j]; j++) op[k++] = ip[j];
     op[k] = 0;
     mt = mtime_of(op);
-    return mt >= 0 && now_s() - mt <= secs;
+    return mt >= 0 && age_of(mt) <= secs;
 }
 static int name_want(char *ip, char *nm, int max)   /* selected camera (ip) and its last known name ("" if none) */
 {
@@ -3874,7 +3964,7 @@ static int on_screen(u32 n)
     u32 var[40], fix[17];
     long f, a, r; int k, menu = 1;
     if (!camera_ip(n, want) || !found_ip[0] || !cur_ip(ip) || !streq(ip, want)) return 0;
-    r = now_s() - mtime_of(SELFILE);    /* chosen moments ago: the switch (about 2 s) is still under way, don't restart it */
+    r = age_of(mtime_of(SELFILE));    /* chosen moments ago: the switch (about 2 s) is still under way, don't restart it */
     if (r >= 0 && r < 4) return 1;
     f = sys(SYS_open, (long)LASTDEV, 0, 0, 0, 0, 0);
     if (f < 0) return 0;
@@ -4142,12 +4232,21 @@ static int glide(struct glide *g, int to, int jump, u32 most)
 }
 static int lens_fast(u32 tick) { return exists(FOCUS_HOLD) || exists("/tmp/ptzzoom.hold") || (int)tick - lens_moved < 15; }
 static int lens_gliding;   /* a marker is on its way, or a new reading can come any moment */
+static int lens_waiting;   /* another camera was chosen: panels stay up until it answers, at most 3 s */
+static int lens_values(const char *t, u32 *v)   /* "fm fp ae eo el zp" */
+{
+    int j = 0, n;
+    for (n = 0; n < 6; n++) { v[n] = 0; while (t[j] >= '0' && t[j] <= '9') v[n] = v[n] * 10 + (u32)(t[j++] - '0'); if (t[j]) j++; }
+    return 1;
+}
+static int expo_px(const u32 *v) { return 20 * (int)((v[2] == 0 && v[3] == 2 && v[4] <= 14) ? v[4] : 7); }
 static void lens_overlay(u32 xres, u32 yoff, int menu, int gshown, u32 tick, int quick)
 {   /* lens overlay (always on): zoom bar top centre, focus scale right, exposure scale bottom centre.
      * Markers glide to the camera's value at an even speed; while they move this runs every 20 ms (quick). */
     static u32 tv[6], rf[2], re[4], rz; static int have_last, dfp = -1, dzp = -1, dpx = -1, shown;
     static struct glide gf, gz, ge;
-    int full = ov_full;
+    static char lip[16]; static int noip, wdrawn, wseen; static u32 wait_t;   /* wseen: last known values are shown meanwhile */
+    int full = ov_full, on, got;
     char ip[16], lp[40], raw[64];
     u32 v[6];
     int have = 0, k = 0, j, n;
@@ -4157,24 +4256,37 @@ static void lens_overlay(u32 xres, u32 yoff, int menu, int gshown, u32 tick, int
         if (!shown || !lens_gliding || menu_open(yoff)) return;
         ov_full = 0; ov_quick = 1;
     }
-    if (!menu && !exists(LENS_OFF) && cur_ip(ip) && fresh(ip, 6)) {
+    on = !menu && !exists(LENS_OFF);
+    got = on && cur_ip(ip);
+    if (!on) lens_waiting = 0;
+    else {
+        if (got ? !streq(ip, lip) : !noip) {   /* another camera (or its record is being written right now) */
+            lens_waiting = shown; wdrawn = 0; wseen = 0; wait_t = now_ms();
+            have_last = 0;                     /* its markers start at its own values, no glide from the old ones */
+            if (got) { for (n = 0; ip[n]; n++) lip[n] = ip[n]; lip[n] = 0; }
+        }
+        noip = !got;
+        if (lens_waiting && now_ms() - wait_t >= 3000) lens_waiting = 0;
+    }
+    if (got && fresh(ip, 6)) {
         const char *pp = "/tmp/ptzlens."; for (j = 0; pp[j]; j++) lp[k++] = pp[j]; for (j = 0; ip[j]; j++) lp[k++] = ip[j]; lp[k] = 0;
-        if (now_s() - mtime_of(lp) < 5) {
+        if (age_of(mtime_of(lp)) < 5) {
             long f = sys(SYS_open, (long)lp, 0, 0, 0, 0, 0), r = 0;
             if (f >= 0) { r = sys(SYS_read, f, (long)raw, sizeof(raw) - 1, 0, 0, 0); sys(SYS_close, f, 0, 0, 0, 0, 0); }
             if (r > 10) {
-                raw[r] = 0; j = 0;
-                for (n = 0; n < 6; n++) { v[n] = 0; while (raw[j] >= '0' && raw[j] <= '9') v[n] = v[n] * 10 + (u32)(raw[j++] - '0'); if (raw[j]) j++; }
-                have = 1;
+                raw[r] = 0;
+                have = lens_values(raw, v);
             } else if (have_last) { for (n = 0; n < 6; n++) v[n] = tv[n]; have = 1; }   /* keep the last reading */
         }
     }
     if (have) {
+        lens_waiting = 0;
+        if (wseen) { wseen = 0; have_last = 1; }   /* glide from the last known values to the real ones */
         {   /* the camera reports a new exposure level seconds late: right after an IRIS key, show the
              * level ptzosd just sent (written by irisopen/irisclose/irisauto) */
             char xp[40], lb[4]; long f, r; k = 0;
             { const char *pp = "/tmp/ptzexp."; for (j = 0; pp[j]; j++) xp[k++] = pp[j]; for (j = 0; ip[j]; j++) xp[k++] = ip[j]; xp[k] = 0; }
-            if (now_s() - mtime_of(xp) < 6 && (f = sys(SYS_open, (long)xp, 0, 0, 0, 0, 0)) >= 0) {
+            if (age_of(mtime_of(xp)) < 6 && (f = sys(SYS_open, (long)xp, 0, 0, 0, 0, 0)) >= 0) {
                 r = sys(SYS_read, f, (long)lb, 3, 0, 0, 0); sys(SYS_close, f, 0, 0, 0, 0, 0);
                 if (r > 0 && lb[0] >= '0' && lb[0] <= '9') {
                     u32 l = (u32)(lb[0] - '0');
@@ -4192,7 +4304,7 @@ static void lens_overlay(u32 xres, u32 yoff, int menu, int gshown, u32 tick, int
             focus_render(v[0], (u32)dfp); ov_show(ofbuf, ofcur, ofsaved, OFW, OFH, fsx, fsy); rf[0] = v[0]; rf[1] = (u32)dfp;
         } else ov_show(ofbuf, ofcur, ofsaved, OFW, OFH, fsx, fsy);   /* also redraws over the UI */
         {
-            int lvl = (v[2] == 0 && v[3] == 2 && v[4] <= 14) ? (int)v[4] : 7, tpx = lvl * 20;
+            int tpx = expo_px(v);
             dpx = glide(&ge, tpx, dpx < 0 || !have_last, 120);   /* glide to the step */
             if (!shown || v[2] != re[0] || v[3] != re[1] || v[4] != re[2] || (u32)dpx != re[3]) {
                 expo_render(v[2], v[3], v[4], dpx); re[0] = v[2]; re[1] = v[3]; re[2] = v[4]; re[3] = (u32)dpx;
@@ -4202,6 +4314,26 @@ static void lens_overlay(u32 xres, u32 yoff, int menu, int gshown, u32 tick, int
         if (!shown || (u32)dzp != rz) { zoom_render((u32)dzp); rz = (u32)dzp; }
         ov_show(ozbuf, ozcur, ozsaved, OZW, OZH, zsx, zsy);
         shown = 1;
+    } else if (lens_waiting) {
+        if (!wdrawn || foc_grid != gshown) {
+            foc_grid = gshown; wdrawn = 1;
+            gf.on = gz.on = ge.on = 0;
+            raw[0] = 0;
+            if (got) {
+                const char *pp = "/tmp/ptzlens."; for (k = 0; pp[k]; k++) lp[k] = pp[k]; for (j = 0; ip[j]; j++) lp[k++] = ip[j]; lp[k] = 0;
+                rd_text(lp, raw, sizeof(raw));
+            }
+            if (slen(raw) > 10) {              /* seen before: its last known values at once, in grey */
+                lens_values(raw, v); wseen = 1; lens_old = 1;
+                dfp = glide(&gf, (int)v[1], 1, 0); dzp = glide(&gz, (int)v[5], 1, 0); dpx = glide(&ge, expo_px(v), 1, 0);
+                focus_render(v[0], (u32)dfp); expo_render(v[2], v[3], v[4], dpx); zoom_render((u32)dzp);
+                lens_old = 0; re[0] = v[2];
+            } else { focus_render(LENS_WAIT, 0); expo_render(re[0], 0, 7, -1); zoom_render(~0u); }
+            rf[0] = re[3] = rz = ~0u;          /* the next values are drawn afresh */
+        }
+        ov_show(ofbuf, ofcur, ofsaved, OFW, OFH, fsx, fsy);
+        ov_show(oebuf, oecur, oesaved, OEW, OEH, esx, esy);
+        ov_show(ozbuf, ozcur, ozsaved, OZW, OZH, zsx, zsy);
     } else if (shown) {
         ov_show(0, ofcur, ofsaved, OFW, OFH, fsx, fsy);
         ov_show(0, oecur, oesaved, OEW, OEH, esx, esy);
@@ -4240,6 +4372,7 @@ static void dot_daemon(u32 xres, u32 yoff, u32 gyres)
     u32 bx0 = 24, by0 = yoff + 16;   /* PRESET MODE banner: top left */
     int bshown = 0, gshown = 0;
     grid_build(xres, gyres);
+    clk0 = now_s() - (long)uptime_s();
     u32 x, y, i;
     fast_console();
     /* draw the banner once into the badge buffer, keep a copy */
@@ -4285,7 +4418,7 @@ static void dot_daemon(u32 xres, u32 yoff, u32 gyres)
          * menu: also for 0.3 s after a menu closed, while the screen program still redraws (else the grid and the
          * lens display come back in pieces). The name pill does not wait: it covers the program's own text. */
         static u32 go_t, closed_t; static int going, wasopen;
-        static long tallypid, lightpid;
+        static long tallypid, lightpid, findpid;
         int want, menu = 0, raw, leaving, tal;
         ov_full = tick % 10 == 0;
         raw = menu_open(yoff);
@@ -4300,18 +4433,7 @@ static void dot_daemon(u32 xres, u32 yoff, u32 gyres)
         menu = leaving || wasopen;
         if (exists(GRID) && !menu) {
             int k;
-            for (k = 0; k < gn; k++) {
-                volatile u32 *q = (volatile u32 *)(fb + (yoff + gys[k]) * pitch + gxs[k] * 4);
-                /* only on empty (see-through) pixels: the screen program's text always wins */
-                if (*q != GRIDC && (*q >> 24) == 0 && *q != CLR) {
-                    if (gys[k] + 72 >= gyres && gxs[k] >= 6 && gxs[k] + 6 < xres) {   /* bottom strip: keep clear of text */
-                        int d, busy = 0;
-                        for (d = -6; d <= 6; d++) { u32 v = q[d]; if ((v >> 24) && !OURS(v)) { busy = 1; break; } }
-                        if (busy) continue;
-                    }
-                    *q = GRIDC;
-                }
-            }
+            for (k = 0; k < gn; k++) grid_put(k, xres, yoff, gyres);
             gshown = 1;
         } else if (gshown) {
             int k;
@@ -4375,7 +4497,7 @@ static void dot_daemon(u32 xres, u32 yoff, u32 gyres)
                     }
                 }
             }
-            frame_tick(xres, gyres, yoff, tal == 'L' && !menu, ov_full);
+            frame_tick(xres, gyres, yoff, tal == 'L' && !menu, ov_full, gshown);
             {   /* hidden while the tall scene / profile list is there */
                 static char aw[64]; static int a;
                 if (tick % 2 == 0 || menu) a = air_want(tal ? sip : "", aw, sizeof(aw));
@@ -4423,10 +4545,12 @@ static void dot_daemon(u32 xres, u32 yoff, u32 gyres)
                 spshown = 1;
             }
         }
-        {   /* lens status: every 0.2 s while a lens key is held or the lens just moved, else every 1 s */
-            static u32 last_poll;
-            u32 now = now_ms();
-            if (now - last_poll >= (lens_fast(tick) ? 180u : 1000u)) {
+        {   /* lens status: every 0.2 s while a lens key is held or the lens just moved, else every 1 s;
+             * at once when another camera is chosen, then every 0.3 s until it answers */
+            static u32 last_poll; static char pip[16];
+            u32 now = now_ms(); char nip[16]; int sw = 0;
+            if (cur_ip(nip) && !streq(nip, pip)) { for (i = 0; nip[i]; i++) pip[i] = nip[i]; pip[i] = 0; sw = 1; }
+            if (sw || now - last_poll >= (lens_fast(tick) ? 180u : lens_waiting ? 300u : 1000u)) {
                 last_poll = now;
                 if (!exists("/tmp/ptzlens.test") /* tests only: made-up readings */ && sys(SYS_fork, 0, 0, 0, 0, 0, 0) == 0) sys(SYS_exit, lens_poll(), 0, 0, 0, 0, 0);
             }
@@ -4440,6 +4564,10 @@ static void dot_daemon(u32 xres, u32 yoff, u32 gyres)
             if (exists(SWCONF) && !exists(LIGHTOFF) && (!lightpid || sys(SYS_kill, lightpid, 0, 0, 0, 0, 0) < 0)) {
                 lightpid = sys(SYS_fork, 0, 0, 0, 0, 0, 0);
                 if (lightpid == 0) sys(SYS_exit, light_run(), 0, 0, 0, 0, 0);
+            }
+            if (!exists("/mnt/mtd/oem/etc/ptzfind.off") && (!findpid || sys(SYS_kill, findpid, 0, 0, 0, 0, 0) < 0)) {
+                findpid = sys(SYS_fork, 0, 0, 0, 0, 0, 0);
+                if (findpid == 0) sys(SYS_exit, find_run(0), 0, 0, 0, 0, 0);
             }
             {   /* the controller has no clock battery: set the time from the internet (UTC), first 30 s after
                  * start, then every 5 min until it works, then every 6 h. Children are reaped by watchdog_tick. */
@@ -4481,7 +4609,11 @@ static void dot_daemon(u32 xres, u32 yoff, u32 gyres)
                 trk_key(nkey);
                 if (want) { for (i = 0; nkey[i]; i++) { } nkey[i++] = 'T'; nkey[i] = 0; }
                 if (!streq(nkey, tkey)) {
-                    if (tkshown) {   /* take the old chips away first: the new pill can be narrower */
+                    if (tkshown && nkey[0]) {
+                        static u32 tkold[TKW * TKH];
+                        for (i = 0; i < TKW * TKH; i++) tkold[i] = tkbuf[i];
+                        trk_render(nkey); swap_show(tkold, tkbuf, tksaved, TKW, TKH, (int)tx, (int)ty);
+                    } else if (tkshown) {   /* no panel any more */
                         for (y = 0; y < TKH; y++)
                             for (x = 0; x < TKW; x++) {
                                 volatile u32 *q = (volatile u32 *)(fb + (ty + y) * pitch + (tx + x) * 4);
@@ -4493,7 +4625,7 @@ static void dot_daemon(u32 xres, u32 yoff, u32 gyres)
                     for (i = 0; nkey[i]; i++) tkey[i] = nkey[i];
                     tkey[i] = 0;
                     tkhave = tkey[0] != 0;
-                    if (tkhave) trk_render(tkey);
+                    if (tkhave && !tkshown) trk_render(tkey);
                 }
             }
             tw = tkhave && !menu;
@@ -4522,6 +4654,12 @@ static void dot_daemon(u32 xres, u32 yoff, u32 gyres)
             static int camno;
             int have = name_want(ip, nm, sizeof(nm)), k, j;
             if (leaving) have = 0;
+            if (tick % 10 == 7 && have && exists("/tmp/ptzfind.sel") && !exists(PAT_REC) && !exists(PAT_ARM) && !exists(PATROL_SET) && !exists(PAT_PLAY)) {
+                char fs[8]; int fnr;   /* cameras got new addresses (find_run): show the chosen one again */
+                rd_text("/tmp/ptzfind.sel", fs, sizeof(fs)); sys(SYS_unlink, (long)"/tmp/ptzfind.sel", 0, 0, 0, 0, 0);
+                fnr = (int)parse_u(fs, 3);
+                if (fnr && sys(SYS_fork, 0, 0, 0, 0, 0, 0) == 0) sys(SYS_exit, select_camera(fnr), 0, 0, 0, 0, 0);
+            }
             if (tick % 10 == 3)
                 vid_tick(have ? ip : "", have ? camno : 0, have && streq(ip, lastip) && fresh(ip, 6) &&
                          !exists(PAT_REC) && !exists(PAT_ARM) && !exists(PATROL_SET) && !exists(PAT_PLAY));
@@ -4529,7 +4667,7 @@ static void dot_daemon(u32 xres, u32 yoff, u32 gyres)
             if (have) {
                 if (!streq(ip, lastip)) {          /* new camera (or start-up): ask it right away */
                     for (k = 0; ip[k]; k++) lastip[k] = ip[k]; lastip[k] = 0;
-                    swt = now_s();
+                    swt = (long)uptime_s();
                     camno = cam_number(ip);
                     if (sys(SYS_fork, 0, 0, 0, 0, 0, 0) == 0) sys(SYS_exit, track_poll(), 0, 0, 0, 0, 0);
                 } else if (tick % 20 == 10) camno = cam_number(ip);   /* camera list edited on the web page */
@@ -4546,7 +4684,7 @@ static void dot_daemon(u32 xres, u32 yoff, u32 gyres)
                     if (vid_shown) { for (j = 0; t[j] && k < (int)sizeof(txt) - 4; j++) txt[k++] = t[j]; fg = 0xffc8ced8; }
                 }
                 else {
-                    int connecting = now_s() - swt < 6;
+                    int connecting = (long)uptime_s() - swt < 6;
                     const char *n = nm[0] ? nm : ip, *t = connecting ? "  -  Connecting" : "  -  No connection";
                     for (j = 0; n[j]; j++) txt[k++] = n[j];
                     for (j = 0; t[j]; j++) txt[k++] = t[j];
@@ -4557,6 +4695,13 @@ static void dot_daemon(u32 xres, u32 yoff, u32 gyres)
                 txt[k + 1] = (char)(bg == C_RED ? 'r' : fg != 0xffffffff ? 'g' : 'n');   /* style, part of the cache key */
                 txt[k + 2] = (char)(tal && txt[k + 1] == 'n' ? tal : '-');   /* tally tag */
                 txt[k + 3] = 0;
+            }
+            if (nshown && have && (!streq(txt, cur) || txt[slen(txt) + 1] != cur[slen(cur) + 1] || txt[slen(txt) + 2] != cur[slen(cur) + 2])) {
+                static u32 nold[NSW * NSH];   /* other text or tag */
+                for (i = 0; i < NSW * NSH; i++) nold[i] = nbuf[i];
+                for (k = 0; k < (int)sizeof(cur); k++) cur[k] = txt[k];
+                name_tag = cur[slen(cur) + 2] == '-' ? 0 : cur[slen(cur) + 2]; name_render(cur, bg == C_RED);
+                swap_show(nold, nbuf, nsaved, NSW, NSH, 0, (int)(yoff + NSY));
             }
             if (nshown && (!have || !streq(txt, cur) || txt[slen(txt) + 1] != cur[slen(cur) + 1] || txt[slen(txt) + 2] != cur[slen(cur) + 2])) {
                 for (y = 0; y < NSH; y++)
@@ -4730,6 +4875,376 @@ static int search_json(void)
     }
     out("]}");
     return 0;
+}
+/* ---- cameras that come back with another address (another router, a new DHCP lease) ----
+ * find_run (a child of the banner process) asks every camera in the list for its name. Who is who is kept in FINDF, one line
+ * per camera: "<id> <ip> <mac or -> <name>". A camera that is silent, or whose address now belongs to another device, is
+ * looked for on the controller's own network, and at the addresses the vision mixer names. It is known again by its MAC
+ * address, or by its name when only one camera has that name. A router can answer for other devices with its own MAC
+ * address, so a MAC address that shows up at two addresses counts as unknown. Then the camera list and everything stored
+ * under the old address follow. Off: FINDOFF. */
+#ifndef FIND_ETC
+#define FIND_ETC "/mnt/mtd/oem/etc/"
+#endif
+#define FINDF    FIND_ETC "ptzfind"
+#define FINDOFF  FIND_ETC "ptzfind.off"
+#define FINDJ    FIND_ETC "ptzfind.move"   /* "<old> <new>" while files are being renamed: a power cut then resumes */
+#define FIND_OLD FIND_ETC "ptzpat-old/"    /* files of some earlier camera that were in the way */
+#ifndef FINDSEL
+#define FINDSEL  "/tmp/ptzfind.sel"        /* camera number the overlay should select again (when no menu is open) */
+#endif
+#define FIND_MAX 9
+#define CAND_MAX 24
+struct fcam { u32 id; char ip[16], mac[18], nm[32]; int bad, tries; };   /* bad: looks without an answer, tries: searches */
+struct fcand { char ip[16], mac[18], nm[32]; };
+static struct fcam fc[FIND_MAX];
+static struct fcand cand[CAND_MAX];
+static int fcn, candn;
+static void scopy(char *d, const char *s, int max) { int i; for (i = 0; i < max - 1 && s[i]; i++) d[i] = s[i]; d[i] = 0; }
+static int sjoin(char *d, int k, const char *s, int max) { while (*s && k < max - 1) d[k++] = *s++; d[k] = 0; return k; }
+static int known_mac(const char *m) { return m[0] && m[0] != '-'; }
+/* the controller's own address and mask now (0 = none yet) */
+static u32 net_own(u32 *mask)
+{
+    static const u32 rq[2] = { 0x891b /* SIOCGIFNETMASK */, 0x8915 /* SIOCGIFADDR */ };
+    unsigned char r[32]; u32 v = 0; int i, j; long fd = sys(SYS_socket, 2, 2, 0, 0, 0, 0);
+    if (fd < 0) return 0;
+    for (j = 0; j < 2; j++) {
+        for (i = 0; i < 32; i++) r[i] = 0;
+        r[0] = 'e'; r[1] = 't'; r[2] = 'h'; r[3] = '0'; r[16] = 2;
+        v = sys(SYS_ioctl, fd, rq[j], (long)r, 0, 0, 0) < 0 ? 0 : be32(r + 20);
+        if (!j && mask) *mask = v;
+    }
+    sys(SYS_close, fd, 0, 0, 0, 0, 0);
+    return v;
+}
+#ifndef ARPF
+#define ARPF "/proc/net/arp"
+#endif
+/* MAC address of a neighbour from the kernel's table; "-" = unknown, or shared by several addresses (a router) */
+static void arp_mac(const char *ip, char *mac)
+{
+    static char b[16384]; char m[18]; int n = 0, i, k, same = 0, pass; long r;
+    long f = sys(SYS_open, (long)ARPF, 0, 0, 0, 0, 0);
+    mac[0] = '-'; mac[1] = 0; m[0] = 0;
+    if (f < 0) return;
+    while (n < (int)sizeof(b) - 1 && (r = sys(SYS_read, f, (long)b + n, sizeof(b) - 1 - n, 0, 0, 0)) > 0) n += (int)r;
+    sys(SYS_close, f, 0, 0, 0, 0, 0);
+    b[n] = 0;
+    for (pass = 0; pass < 2; pass++)
+        for (i = 0; b[i]; ) {
+            char w[4][20]; int c;   /* address, type, flags, MAC */
+            for (c = 0; c < 4; c++) {
+                while (b[i] == ' ') i++;
+                for (k = 0; b[i] && b[i] != ' ' && b[i] != '\n'; i++) if (k < 19) w[c][k++] = b[i];
+                w[c][k] = 0;
+            }
+            while (b[i] && b[i] != '\n') i++;
+            if (b[i]) i++;
+            if (slen(w[3]) != 17 || w[3][2] != ':' || streq(w[2], "0x0") || streq(w[3], "00:00:00:00:00:00")) continue;
+            if (!pass) { if (streq(w[0], ip)) scopy(m, w[3], 18); }
+            else if (m[0] && streq(w[3], m)) same++;
+        }
+    if (same == 1) scopy(mac, m, 18);
+}
+static void cand_add(const char *ip)
+{
+    struct fcand *c = &cand[candn]; int i;
+    if (candn >= CAND_MAX) return;
+    for (i = 0; i < candn; i++) if (streq(cand[i].ip, ip)) return;
+    if (name_read(ip, c->nm, sizeof(c->nm)) <= 0) return;   /* only these cameras answer it */
+    scopy(c->ip, ip, 16); candn++;
+}
+/* every host of a /24 network that accepts a connection on `port` (about 3 s) */
+static int net_sweep(u32 base, u32 port, u32 self, u32 *hit, int max)
+{
+    struct { int fd; short ev, rev; } pf[32];
+    u32 h; int i, n, got = 0;
+    base &= 0xffffff00;
+#ifdef FIND_FAKE
+    for (h = 1; h < 255; h++) { char p[24] = "net/"; ip_text(base + h, p + 4); if (exists(p) && got < max) hit[got++] = base + h; }
+    return got;
+#endif
+    for (h = 1; h < 255; h += 32) {
+        u32 t0 = now_ms(); int left = 0;
+        for (n = 0; n < 32 && h + (u32)n < 255; n++) {
+            struct sa4 sa;
+            pf[n].fd = -1; pf[n].ev = 4 /* POLLOUT */; pf[n].rev = 0;
+            if (base + h + (u32)n == self) continue;
+            pf[n].fd = (int)sys(SYS_socket, 2, 1 | 04000 /* NONBLOCK */, 0, 0, 0, 0);
+            sw_addr(&sa, base + h + (u32)n);
+            sa.port = (unsigned short)(((port & 255) << 8) | (port >> 8));
+            if (pf[n].fd >= 0) { sys(SYS_connect, pf[n].fd, (long)&sa, sizeof(sa), 0, 0, 0); left++; }
+        }
+        while (left && now_ms() - t0 < 400) {
+            if (sys(SYS_poll, (long)pf, n, 60, 0, 0, 0) <= 0) continue;
+            for (i = 0; i < n; i++) {
+                if (pf[i].fd < 0 || !pf[i].rev) continue;
+                if (pf[i].rev == 4 && got < max) hit[got++] = base + h + (u32)i;
+                sys(SYS_close, pf[i].fd, 0, 0, 0, 0, 0); pf[i].fd = -1; left--;
+            }
+        }
+        for (i = 0; i < n; i++) if (pf[i].fd >= 0) sys(SYS_close, pf[i].fd, 0, 0, 0, 0, 0);
+    }
+    return got;
+}
+static void find_scan(void)
+{
+    static u32 hit[64]; char ip[20], b[400]; u32 mask = 0, own = net_own(&mask), net; int n, i, k, nets;
+    candn = 0;
+    if (own) for (net = own & mask & 0xffffff00, nets = 0; nets < 4 && ((net ^ own) & mask & 0xffffff00) == 0; nets++, net += 256) {
+        n = net_sweep(net, FIND_PORT, own, hit, 64);
+        for (i = 0; i < n; i++) { ip_text(hit[i], ip); cand_add(ip); }
+    }
+    if (rd_text(TALLYF, b, sizeof(b)) > 0)   /* NDI addresses the mixer knows, when they are on another network */
+        for (i = 0; b[i]; ) {
+            long long a;
+            for (k = 0; b[i] && b[i] != ' ' && b[i] != '\n'; i++) if (k < 19) ip[k++] = b[i];
+            ip[k] = 0;
+            while (b[i] && b[i] != '\n') i++;
+            if (b[i]) i++;
+            if ((a = ipv4(ip)) >= 0 && (!own || (((u32)a ^ own) & mask))) cand_add(ip);
+        }
+    for (i = 0; i < candn; i++) arp_mac(cand[i].ip, cand[i].mac);   /* now that the whole table is filled */
+}
+/* which candidate is camera i? -1 = none, or not certain */
+static int find_match(int i)
+{
+    int c, j, hit = -1, n = 0;
+    if (known_mac(fc[i].mac)) {
+        for (c = 0; c < candn; c++) if (streq(cand[c].mac, fc[i].mac)) { hit = c; n++; }
+        if (n == 1) return hit;
+    }
+    if (!fc[i].nm[0]) return -1;
+    for (j = 0; j < fcn; j++) if (j != i && streq(fc[j].nm, fc[i].nm)) return -1;
+    for (n = 0, c = 0; c < candn; c++) if (streq(cand[c].nm, fc[i].nm)) { hit = c; n++; }
+    if (n != 1) return -1;
+    if (known_mac(fc[i].mac) && known_mac(cand[hit].mac)) return -1;   /* same name, but surely another device */
+    for (j = 0; j < fcn; j++) if (j != i && known_mac(fc[j].mac) && streq(fc[j].mac, cand[hit].mac)) return -1;
+    return hit;
+}
+static void find_save(void)
+{
+    static char b[FIND_MAX * 84], o[FIND_MAX * 84]; int i, k = 0; char num[12];
+    b[0] = 0;
+    for (i = 0; i < fcn; i++) {
+        if (!fc[i].nm[0] && !known_mac(fc[i].mac)) continue;
+        num[utoa(fc[i].id, num)] = 0;
+        k = sjoin(b, k, num, sizeof(b)); k = sjoin(b, k, " ", sizeof(b)); k = sjoin(b, k, fc[i].ip, sizeof(b)); k = sjoin(b, k, " ", sizeof(b));
+        k = sjoin(b, k, known_mac(fc[i].mac) ? fc[i].mac : "-", sizeof(b)); k = sjoin(b, k, " ", sizeof(b));
+        k = sjoin(b, k, fc[i].nm, sizeof(b)); k = sjoin(b, k, "\n", sizeof(b));
+    }
+    rd_text(FINDF, o, sizeof(o));
+    if (!streq(o, b)) wr_text(FINDF, b, 0, 0);   /* flash: only when something changed */
+}
+/* next field of a line, up to `sep`, a line end or the end of the text */
+static int field(const char *b, int i, char sep, char *d, int max)
+{
+    int k = 0;
+    for (; b[i] && b[i] != sep && b[i] != '\n'; i++) if (k < max - 1) d[k++] = b[i];
+    d[k] = 0;
+    return b[i] == sep ? i + 1 : i;
+}
+/* first = at start: what is known from FINDF, else from the location profiles' list. Later: follow edits of the list */
+static int find_list(int first)
+{
+    static char b[2048]; struct fcam o[FIND_MAX]; int on = fcn, i, j;
+    if (cam_open_quiet()) return -1;
+    for (i = 0; i < on; i++) o[i] = fc[i];
+    fcn = 0;
+    for (i = 0; i < cdb.n && fcn < FIND_MAX; i++) {
+        struct fcam *f = &fc[fcn++];
+        memset(f, 0, sizeof(*f));
+        f->id = cdb.c[i].id; scopy(f->ip, cdb.c[i].ip, 16);
+        for (j = 0; j < on; j++) if (o[j].id == f->id && streq(o[j].ip, f->ip)) *f = o[j];   /* edited by the user: start afresh */
+    }
+    if (first) {
+        int p = 0;
+        if (rd_text(FINDF, b, sizeof(b)) > 0) while (b[p]) {
+            char id[8], ip[16], mac[18], nm[32];
+            p = field(b, p, ' ', id, 8); p = field(b, p, ' ', ip, 16); p = field(b, p, ' ', mac, 18); p = field(b, p, '\n', nm, 32);
+            for (i = 0; i < fcn; i++) if (fc[i].id == parse_u(id, 4)) { scopy(fc[i].mac, mac, 18); scopy(fc[i].nm, nm, 32); }
+        }
+        p = 0;
+        if (rd_text(FIND_ETC "ptzprof/cams", b, sizeof(b)) > 0) while (b[p]) {
+            char id[8], ip[16], nm[32];
+            p = field(b, p, '|', id, 8); p = field(b, p, '|', ip, 16); p = field(b, p, '\n', nm, 32);
+            for (i = 0; i < fcn; i++) if (!fc[i].nm[0] && !known_mac(fc[i].mac) && streq(fc[i].ip, ip)) scopy(fc[i].nm, nm, 32);
+        }
+    }
+    return 0;
+}
+/* address a -> b in a small text file, whole addresses only */
+static void text_swap(const char *path, const char *a, const char *b)
+{
+    static char s[4096], d[8192]; int n = rd_text(path, s, sizeof(s)), i, k = 0, al = slen(a), ch = 0;
+    if (n <= 0 || n >= (int)sizeof(s) - 1) return;
+    for (i = 0; i < n; ) {
+        int j = 0; char p = i ? s[i - 1] : 0, e;
+        while (j < al && s[i + j] == a[j]) j++;
+        e = j == al ? s[i + al] : 0;
+        if (j == al && !(p == '.' || (p >= '0' && p <= '9')) && !(e == '.' || (e >= '0' && e <= '9'))) { k = sjoin(d, k, b, sizeof(d)); i += al; ch = 1; }
+        else if (k < (int)sizeof(d) - 1) d[k++] = s[i++]; else return;
+    }
+    d[k] = 0;
+    if (ch) wr_text(path, d, 0, 0);
+}
+/* rename every "<a>_..." in the recordings folder to "<b>_...", or move them to FIND_OLD (b = 0) */
+static void files_rename(const char *a, const char *b)
+{
+    static char buf[4096]; int again, pass, al = slen(a);
+    for (again = 1, pass = 0; again && pass < 20; pass++) {
+        long d = sys(SYS_open, (long)FIND_ETC "ptzpat", 0 | 040000 /* O_DIRECTORY */, 0, 0, 0, 0), n, pos;
+        if (d < 0) return;
+        again = 0;
+        while ((n = sys(SYS_getdents64, d, (long)buf, sizeof(buf), 0, 0, 0)) > 0)
+            for (pos = 0; pos < n; pos += *(unsigned short *)(buf + pos + 16)) {
+                const char *nm = buf + pos + 19; char p[120], q[120]; int i = 0, k;
+                while (i < al && nm[i] == a[i]) i++;
+                if (i < al || nm[al] != '_') continue;
+                k = sjoin(p, 0, FIND_ETC "ptzpat/", 120); sjoin(p, k, nm, 120);
+                if (b) { k = sjoin(q, 0, FIND_ETC "ptzpat/", 120); k = sjoin(q, k, b, 120); sjoin(q, k, nm + al, 120); }
+                else { k = sjoin(q, 0, FIND_OLD, 120); sjoin(q, k, nm, 120); }
+                if (sys(SYS_rename, (long)p, (long)q, 0, 0, 0, 0) == 0) again = 1;
+            }
+        sys(SYS_close, d, 0, 0, 0, 0, 0);
+    }
+}
+static void align_rename(const char *a, const char *b)
+{
+    int i;
+    for (i = 0; i < 2; i++) {
+        char p[80], q[80]; int k = sjoin(p, 0, FIND_ETC "ptzalign/", 80);
+        k = sjoin(p, k, a, 80); if (i) sjoin(p, k, ".prev", 80);
+        k = sjoin(q, 0, FIND_ETC "ptzalign/", 80); k = sjoin(q, k, b, 80); if (i) sjoin(q, k, ".prev", 80);
+        sys(SYS_unlink, (long)q, 0, 0, 0, 0, 0);
+        sys(SYS_rename, (long)p, (long)q, 0, 0, 0, 0);
+    }
+}
+static void files_move(const char *a, const char *b)
+{
+    char j[40], o[40]; int k = sjoin(j, 0, a, 40);
+    k = sjoin(j, k, " ", 40); sjoin(j, k, b, 40);
+    rd_text(FINDJ, o, sizeof(o));
+    if (!streq(o, j)) {   /* not a move cut short by a power loss: what is at the new address belongs to some earlier camera */
+        sys(SYS_mkdir, (long)FIND_OLD, 0755, 0, 0, 0, 0);
+        files_rename(b, 0);
+        wr_text(FINDJ, j, 0, 0);
+        sys(36 /* sync */, 0, 0, 0, 0, 0, 0);
+    }
+    files_rename(a, b);
+    align_rename(a, b);
+    text_swap(FIND_ETC "ptzpat/scenes.txt", a, b);
+    text_swap(FIND_ETC "ptzwired", a, b);
+    text_swap(FIND_ETC "ptzprof/cams", a, b);
+}
+/* the list says fc[i].ip; make it `to`. 0 = done */
+static int find_move(int i, const char *to)
+{
+    char m[110], num[12]; int k, r;
+    if (cam_open_quiet() || (k = camdb_find(fc[i].id)) < 0 || !streq(cdb.c[k].ip, fc[i].ip)) return -1;   /* edited meanwhile */
+    if (camdb_put(&cdb, fc[i].id, to, cdb.c[k].port, cdb.c[k].user, 0) < 0) return -1;
+    files_move(fc[i].ip, to);
+    r = cam_tell(2, fc[i].id);          /* the controller program saves its list and connects at once */
+    if (r && cam_commit_quiet()) { files_move(to, fc[i].ip); sys(SYS_unlink, (long)FINDJ, 0, 0, 0, 0, 0); return -1; }
+    num[utoa(fc[i].id, num)] = 0;
+    k = sjoin(m, 0, "camera ", 110); k = sjoin(m, k, num, 110); k = sjoin(m, k, " moved from ", 110); k = sjoin(m, k, fc[i].ip, 110);
+    k = sjoin(m, k, " to ", 110); k = sjoin(m, k, to, 110); if (r) sjoin(m, k, " (after a restart)", 110);
+    scopy(fc[i].ip, to, 16); fc[i].bad = fc[i].tries = 0;
+    find_save();
+    sys(SYS_unlink, (long)FINDJ, 0, 0, 0, 0, 0);
+    sys(36 /* sync */, 0, 0, 0, 0, 0, 0);
+    clog(m); k = slen(m); m[k] = '\n'; m[k + 1] = 0; logres(m);
+    return 0;
+}
+/* tgt[i] = new address of camera i ("" = stays). Cameras can have swapped addresses: one then waits at an address that
+ * exists nowhere (192.0.2.x, reserved for documentation). Returns how many cameras were changed. */
+static int find_apply(char tgt[FIND_MAX][16])
+{
+    int guard, i, j, moved = 0;
+    for (guard = 0; guard < 3 * FIND_MAX; guard++) {
+        int pick = -1, block = -1;
+        for (i = 0; i < fcn; i++) {
+            if (!tgt[i][0]) continue;
+            for (j = 0; j < fcn; j++) if (j != i && streq(fc[j].ip, tgt[i])) break;
+            if (j == fcn) { pick = i; break; }
+            block = j;
+        }
+        if (pick >= 0) { if (!find_move(pick, tgt[pick])) moved++; tgt[pick][0] = 0; continue; }
+        if (block < 0) break;
+        {
+            char park[16]; int k = sjoin(park, 0, "192.0.2.", 16); u32 id = fc[block].id;
+            if (id > 250) break;
+            park[k + utoa(id, park + k)] = 0;
+            if (streq(fc[block].ip, park) || find_move(block, park)) break;
+            moved++;
+        }
+    }
+    return moved;
+}
+static int find_busy(void)   /* something runs that a camera change would disturb */
+{ return exists(PAT_PLAY) || exists(PAT_REC) || exists(PAT_ARM) || exists(PATROL_SET) || exists("/tmp/ptzprof.pid") || exists(MENU_GO); }
+/* one look at every camera; returns how many are missing */
+static int find_check(void)
+{
+    int i, j, miss = 0;
+    for (i = 0; i < fcn; i++) {
+        char nm[32], mac[18]; struct fcam *f = &fc[i]; int mk;
+        if (name_read(f->ip, nm, sizeof(nm)) <= 0) { f->bad++; miss++; continue; }
+        arp_mac(f->ip, mac);
+        mk = known_mac(f->mac) && known_mac(mac);
+        if ((f->nm[0] || known_mac(f->mac)) && !streq(nm, f->nm) && !(mk && streq(mac, f->mac))) {
+            /* another camera is there. One of ours: never taken for this one. Else, after 12 fruitless searches (3 min; this
+             * camera may still be starting): a replacement, or it was given a new name */
+            for (j = 0; j < fcn; j++) if (j != i && (streq(fc[j].nm, nm) || (known_mac(mac) && streq(fc[j].mac, mac)))) break;
+            if (j < fcn || f->tries < 12) { f->bad++; miss++; continue; }
+        }
+        f->bad = f->tries = 0;
+        scopy(f->nm, nm, 32);
+        if (known_mac(mac)) scopy(f->mac, mac, 18);
+    }
+    return miss;
+}
+static void find_round(void)   /* search, and move what was found */
+{
+    static char tgt[FIND_MAX][16]; char sel[17]; u32 selid = 0; int i, j, c, any = 0;
+    find_scan();
+    for (i = 0; i < fcn; i++) {
+        tgt[i][0] = 0;
+        if (!fc[i].bad) continue;
+        fc[i].tries++;
+        c = find_match(i);
+        if (c < 0 || streq(cand[c].ip, fc[i].ip)) continue;
+        for (j = 0; j < fcn; j++) if (j != i && !fc[j].bad && streq(fc[j].ip, cand[c].ip)) break;
+        if (j < fcn) continue;                                  /* a camera that is fine is there */
+        for (j = 0; j < i; j++) if (streq(tgt[j], cand[c].ip)) break;
+        if (j < i) continue;
+        scopy(tgt[i], cand[c].ip, 16); any = 1;
+    }
+    if (!any || find_busy()) return;
+    if (cur_ip(sel)) for (i = 0; i < fcn; i++) if (streq(fc[i].ip, sel)) selid = fc[i].id;
+    if (find_apply(tgt) && selid) { char n[12]; n[utoa(selid, n)] = 0; wr_text(FINDSEL, n, 0, 0); }   /* a change shows that camera: back to the chosen one */
+}
+/* secs 0: until the banner process is gone; else a test run */
+static int find_run(u32 secs)
+{
+    u32 t0 = uptime_s(), own = 0, next = 0; int first = 1;
+    for (;;) {
+        u32 now = uptime_s(), o; int i, miss, tries = 99, look = 0;
+        if (secs ? now - t0 > secs : sys(SYS_getppid, 0, 0, 0, 0, 0, 0) == 1) return 0;
+        if (exists(FINDOFF)) return 0;
+        if (!(o = net_own(0)) || find_list(first)) { msleep(2000); continue; }
+        first = 0;
+        if (o != own) { own = o; next = now; for (i = 0; i < fcn; i++) fc[i].tries = 0; }   /* another network: search at once */
+        miss = find_check();
+        find_save();
+        for (i = 0; i < fcn; i++) if (fc[i].bad >= 2 && (fc[i].nm[0] || known_mac(fc[i].mac))) { look = 1; if (fc[i].tries < tries) tries = fc[i].tries; }
+        if (look && (int)(now - next) >= 0) {
+            find_round();
+            next = uptime_s() + (tries < 12 ? 15 : 300);        /* cameras need a while to start; later every 5 min */
+        }
+        msleep(miss ? 3000 : 20000);
+    }
 }
 /* setform: what=system&language=0..2&sound=0|1 | what=network&type=0|1&ip&mask&gateway&dns | what=restart */
 static int set_form(void)
@@ -4982,6 +5497,7 @@ int cmain(int argc, char **argv)
         logres(alltotal == 1 ? " camera" : " cameras");
         logres(argc > 3 ? " (web)\n" : "\n");
     }
+    if (streq(argv[1], "findtest") && argc > 2) return find_run(parse_u(argv[2], 4));   /* test: <seconds> */
     if (streq(argv[1], "camname") && argc > 2) {
         /* web page: ask a camera for its own name and keep it where the name pill looks (/tmp/ptzname.<ip>) */
         char nm[32], np[40]; int nl; long f;
