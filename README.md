@@ -982,3 +982,46 @@ Undo: `ptzosd.bak-find` (project folder and /mnt/mtd/oem/bin), then restart the 
 - Tested on the Mac with a simulated controller program and camera (10 cases; old code ended 25-75 % off in five). The recording on the real camera kept its speeds; playback was
   not proven there.
 - Undo: `ptzosd.c.bak-patspeed`, `ptzosd.bak-patspeed`, `webui/mgc.cgi.bak-patspeed`. `controller-backup` still holds the installed version.
+
+## Save confirmations (2026-12-26, v1.1.14, not installed yet)
+- SET PRESET n ENTER showed nothing: the corner text just closed. Now `presetlearn` shows a badge "PRESET n": SAVING, then SAVED when the
+  camera answers the position request that follows, or a red "Not saved" (no answer, no camera, number above 255). The camera's reply to
+  the save itself goes to the controller program and is not seen, so SAVED means "the camera was there and answered".
+- SET HOME said SAVED without asking: same badge now. CALL HOME with a Quick Align correction shows "CALL HOME" (it showed nothing).
+- SET PRESET, ENTER without a number: "Type a number first" (`presetnone`). SET PATTERN left with EXIT: "Cancelled" (`patcancel n`).
+  A recording that could not be written now says NOT SAVED (before: nothing). These need the new button hook, so a restart.
+- Not changed: FOCUS +/- and AUTO FOCUS show their badge without checking the camera's answer (needs a real camera to test).
+
+## Software update from the web page (2026-12-26, v1.1.14, not installed yet)
+- Settings > Software Update. The browser gets `update/latest.json` and the `.upd` file from the main branch on GitHub and posts it to
+  the controller, which needs no internet. It looks by itself once a day when the page is opened; it never installs by itself.
+  "Install from a File" does the same with a downloaded `.upd`.
+- `.upd` = "PTZUPD1\n", 64 bytes Ed25519 signature, signed .tgz (info, sums, ptzosd, hook, page, script, logo). `ptzosd updcheck` checks
+  the signature before anything else is read (`update/verify.h`). Refused: not signed with our key, same or older BUILD, another
+  controller firmware, a camera on air, too little space, a program that does not run or fails `updtest`.
+- Everything is written beside the old files and compared, then renamed. The files replaced are kept in `/mnt/mtd/oem/etc/ptzundo` for
+  Go Back (one step). A new ptzosd or hook works fully after a restart, which the page offers and does not force.
+- If the screen does not come back after an update, the web page still answers: Go Back there, or Check PTZ Controller.command.
+- Release: raise BUILD and VERSION in `ptzosd.c`, build, copy to the installer folder, `python3 update/make_update.py "What is new"`,
+  push. The key is `~/.ptz-controller/update-key.pem` on the Mac, never in this folder. Lost key: `update/make_consts.py` with a new one,
+  build, and install once from the Mac.
+- The first version with this page has to be installed from the Mac.
+- Tested on a mock controller (host build of the check, the real script and page). The ARM build of the check has not run yet:
+  `ptzosd updtest` must say ok on the controller. If it were wrong it would refuse every update, not accept a bad one.
+- Undo: `.bak-saved` and `.bak-update` files.
+
+## Patterns and patrols go on when the camera is switched (2026-12-26, v1.1.15, simulated only, not installed)
+
+- **Before:** the player typed stick frames and presets into the button panel's input, so they went to whichever camera was selected; any key stopped it.
+- **Now:** the player sends to its own camera: ONVIF ContinuousMove / Stop on port 81 (no login), presets by `ptzctrl.cgi?ptzcmd&poscall&<n>`. Nothing is typed.
+  Speeds as the controller program works them out (read in its code): stick / 8 x pan dial / 8, zoom dial / 8, at most 1. dir 1 = pan -, 2 = pan +, 3 = tilt +, 4 = tilt -.
+- **One per camera at the same time** (any mix of patterns and patrols). Camera n's files (n = its number, 0 if not in the list): `/tmp/ptzrun.n` = `<pid> <camera> <1 patrol, 2 pattern> <number>`,
+  `.prog` progress, `.loop` keeps repeating, `.busy` until the camera is let go of, `.by` CALL HOME took over. `/tmp/ptzrun` only says there has been one since the start.
+  `/tmp/ptzplay` is left to slow preset moves and the old way.
+- **Stops:** a key while its own camera is selected (`ptzosd runkey`, from the button hook). Not M1, M2, CAM n ENTER, PREVIOUS, NEXT, nor keys within 0.8 s of them.
+  FOCUS, IRIS, AUTO FOCUS and the joystick never stopped one and still do not. A new one on the same camera replaces it; a scene ends those on its own cameras; the web page lists all, each with Stop (`ptzosd playstop [camera ip]`, without one: all).
+- While another camera is selected: tag "CAM 1: PATTERN 3" top left. Back on its camera the badge with progress returns (`ptzosd patresume`), also after "Finished on CAM n" of another one covered it. More than one elsewhere: "+1" on the tag.
+- Recordings note the dial speeds (`ptzpat/<ip>_<n>.spd`), and dial turns during them. Older ones use the dials as they are at the start. Socket command 53 is not used.
+- Stick frames that are overdue because the camera answers slowly are skipped, so the end position holds.
+- A camera that refuses ContinuousMove: played the old way (stops at a camera change).
+- **To check on a real camera:** ContinuousMove without login, direction and full speed, a time limit of the camera on a long move, whether switching sends a stop to the old camera, two at once (smooth, end positions).

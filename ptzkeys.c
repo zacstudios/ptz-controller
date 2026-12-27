@@ -365,15 +365,18 @@ static void pat_finish(int keep)
         for (k = 0; k < 256; k++)
             if (pat_kdown[k]) { unsigned char f[6]; f[0] = 0xff; f[1] = 1; f[2] = (unsigned char)k; f[3] = 0; f[4] = 0; f[5] = (unsigned char)(1 + k); pat_add(f); }
         pat_add(s2); pat_add(s3);
+        unlink(PAT_TMP);   /* never an older recording under this number */
         fd = open(PAT_TMP, O_WRONLY | O_CREAT | O_TRUNC, 0644);
         if (fd >= 0) {
             write(fd, "PTZPAT2\n", 8);
             write(fd, pat_buf, (size_t)(pat_cnt * 10));
             close(fd);
-            run_num("patsave", pat_n);
         }
-    } else
+        run_num("patsave", pat_n);   /* also without a file: it then says NOT SAVED */
+    } else {
         log_line("PATTERN ", pat_state == 2 ? "record cancelled" : "set cancelled");
+        run_num("patcancel", pat_state == 2 ? pat_n : 0);
+    }
     pat_state = 0;
 }
 /* ---- profile list on the screen: MENU held 0.7 s ----
@@ -578,6 +581,36 @@ static void track_note(void)
     trk_warn_t = t;
     run_simple("trackwarn");
 }
+/* Patterns and patrols that talk to their cameras themselves (PAT_RUN ".0" to ".9", one per camera, see ptzosd.c) go on while
+ * cameras are switched. Every other key ends the one of the selected camera: "ptzosd runkey" looks that up; it gets all that
+ * run now, so that one started by this very key is left alone. Just after a camera was chosen the selection is still
+ * changing, so keys do not count for a moment. */
+#define PAT_RUN "/tmp/ptzrun"   /* exists once there has been one */
+static void run_key(int key)
+{
+    static char pid[10][12], code[3], path[] = PAT_RUN ".0"; static unsigned int sw_t;
+    const char hx[] = "0123456789abcdef";
+    char *argv[14]; unsigned int t = (unsigned int)ms_now(); int s, k, fd, n = 3;
+    if (!is_there(PAT_RUN)) return;
+    for (s = 0; s < 10; s++) {
+        path[sizeof(path) - 2] = (char)('0' + s);
+        fd = open(path, O_RDONLY);
+        if (fd < 0) continue;
+        k = (int)real_read_fn(fd, pid[s], sizeof(pid[s]) - 1);
+        close(fd);
+        pid[s][k < 0 ? 0 : k] = 0;
+        for (k = 0; pid[s][k] >= '0' && pid[s][k] <= '9'; k++) ;
+        pid[s][k] = 0;
+        if (k) argv[n++] = pid[s];
+    }
+    if (n == 3) return;
+    if (key == 0x21 || key == 0x22 || key == 0x23 || key == 0x0e || key == 0x16 ||   /* M1, M2, CAM, PREVIOUS, NEXT */
+        (cam_entry >= 0 && t - cam_t <= 10000 && (key_digit(key) >= 0 || key == 0x26))) { sw_t = t; return; }   /* CAM <n> ENTER */
+    if (sw_t && t - sw_t < 800) return;
+    code[0] = hx[(key >> 4) & 15]; code[1] = hx[key & 15]; code[2] = 0;
+    argv[0] = (char *)"ptzosd"; argv[1] = (char *)"runkey"; argv[2] = code; argv[n] = 0;
+    run_argv(argv);
+}
 /* Returns the key of a frame completed by this byte, -2 for a pan/tilt frame whose speed byte should
  * become js_new, or -1. */
 static int feed(unsigned char c)
@@ -696,7 +729,8 @@ static int feed(unsigned char c)
                 digit = key_digit(key);
                 if (digit == 0) digit = 10;   /* 0 key = preset 10 */
                 if (key == 0x1a && is_there(PAT_PLAY) && !is_there(LIVE_FILE) && !is_there(HOME_FIX)) slow_by("m");   /* CALL HOME takes over */
-                unlink(PAT_PLAY);   /* any key stops a playing pattern */
+                unlink(PAT_PLAY);   /* any key stops a slow preset move, or a pattern played through the panel */
+                run_key(key);       /* a pattern or patrol that talks to its camera itself */
                 if (!pat_state && !prl_state && is_there(PROF_MODE)) {   /* the profile list is open */
                     if (digit > 0 || key == 0x26 || key == 0x03 || key == 0x1e) {
                         if (digit > 0 || key == 0x26) touch(PROF_HOLD);
@@ -792,6 +826,7 @@ static int feed(unsigned char c)
                 if (key == 0x01) set_entry = 0;
                 else if (set_entry >= 0 && key_digit(key) >= 0 && set_entry < 100) set_entry = set_entry * 10 + key_digit(key);
                 else if (set_entry > 0 && key == 0x26) { run_num("presetlearn", set_entry); set_entry = -1; }
+                else if (set_entry == 0 && key == 0x26) { run_simple("presetnone"); set_entry = -1; }
                 else set_entry = -1;
                 /* CAM <digits> ENTER: hidden from the screen program, "ptzosd cam n" types it. A number that is not in
                  * the camera list then never reaches the screen program, which would close the picture. */

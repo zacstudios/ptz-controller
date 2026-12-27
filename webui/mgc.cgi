@@ -11,6 +11,8 @@
 #   ?action=presets&ip=IP     learnt preset positions (JSON);  ?action=learnpresets (POST) from=&to= ;  ?action=learnstate
 #   ?action=presetrestore (POST)  write learnt positions back into the selected camera as its presets
 #   ?action=backup            download everything as a .tgz;  ?action=restorebackup (POST, the .tgz as body)
+#   ?action=updinfo           add-on version, saved older version, restart needed (JSON)
+#   ?action=updput   (POST)   install a signed update file (body = the .upd file);  ?action=updundo (POST) undo=1  put the older version back
 #   ?action=crashlog          full crash log (text)
 #   ?action=cams              camera list (JSON, no passwords)
 #   ?action=camedit  (POST)   action=save&id=&ip=&port=&user=&pass=&keep=1 | action=del&id=
@@ -32,6 +34,7 @@
 #   ?action=setedit  (POST)   what=system&language=0-2&sound=0|1 | what=network&type=0|1&ip=&mask=&gateway=&dns= | what=restart
 OSD=/mnt/mtd/oem/bin/ptzosd
 esc() { sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/\t/ /g' | tr -d '\r\000-\010\013-\037' ; }
+tf() { [ -f "$1" ] && echo true || echo false; }
 lines_json() { first=1; printf '['; while IFS= read -r l; do [ $first = 1 ] || printf ','; first=0; printf '"%s"' "$(printf '%s' "$l" | esc)"; done; printf ']'; }
 cam_ip() { "$OSD" ip 2>/dev/null; }   # selected camera (M1/M2/keypad/web choice, or last connected)
 tracking_on() { [ -n "$1" ] && [ "$(head -c 1 "/tmp/ptztrack.$1" 2>/dev/null)" = 1 ]; }   # is this camera tracking (last known)
@@ -154,6 +157,40 @@ tally_of() {
 }
 live_on() { [ -f /mnt/mtd/oem/etc/ptzlive.off ] && return 1; tally_of "$1"; [ "$tl" = L ]; }
 LIVEMSG='{"ok":false,"live":true,"error":"This camera is live. Reload the page to move it."}'
+any_live() {   # is any camera on air (asked of the mixer in the last 5 s)
+  [ -f $SWCONF ] && [ -f /tmp/ptztally ] || return 1
+  { read -r a b; read -r u c < /proc/uptime; u=${u%%.*}
+    case "$a$b" in t[0-9]*) ;; *) return 1 ;; esac
+    [ $((u - b)) -le 5 ] || return 1
+    while read -r a b; do [ "$b" != L ] || return 0; done; } < /tmp/ptztally
+  return 1
+}
+# ---- software update: a file signed on the Mac (update/make_update.py), see "Software update" in README.md ----
+UNDO=/mnt/mtd/oem/etc/ptzundo; UPT=/tmp/ptzupd; UPL=/tmp/ptzupd.lock
+UPD_MAP='1 ptzosd /mnt/mtd/oem/bin/ptzosd
+2 libptzkeys-qt.so.5 /mnt/mtd/oem/lib/libptzkeys-qt.so.5
+3 mgc.cgi /mnt/mtd/oem/web/html/cgi-bin/mgc.cgi
+4 index.html /mnt/mtd/oem/web/html/mgc/index.html
+5 index.html /mnt/mtd/oem/web/html/index.html
+6 logo.png /mnt/mtd/oem/web/html/mgc/logo.png'
+sum_of() { md5sum "$1" 2>/dev/null | cut -d' ' -f1; }
+upd_end() {   # upd_end <json>: clean up, answer, stop
+  echo "$UPD_MAP" | while read -r i n d; do rm -f "$d.new"; done
+  rm -rf /tmp/ptzupd /tmp/ptzupd.in /tmp/ptzupd.tgz; rmdir $UPL 2>/dev/null; printf '%s' "$1"; exit 0
+}
+upd_fail() { echo "UPDATE not installed: $1" >> /tmp/ptzkeys.log; upd_end "{\"ok\":false,\"error\":\"$1\"}"; }
+upd_begin() {   # one at a time, never on air, only on the firmware this was made for
+  [ "$REQUEST_METHOD" = POST ] && [ "${CONTENT_LENGTH:-0}" -gt 0 ] && [ "$CONTENT_LENGTH" -le 3000000 ] 2>/dev/null || { printf '{"ok":false,"error":"bad request or file too big"}'; exit 0; }
+  trap '' PIPE HUP
+  mkdir $UPL 2>/dev/null || { printf '{"ok":false,"error":"another update is being installed"}'; exit 0; }
+  ! any_live || upd_fail "A camera is live. Take it off air first."
+}
+upd_place() {   # upd_place <folder>: the .new files (listed in /tmp/ptzupd/todo) are all written and checked: switch over
+  sync
+  while read -r i d; do mv "$d.new" "$d" || return 1; done < $UPT/todo
+  sync
+  if grep -q '^[12] ' $UPT/todo; then touch /tmp/ptzupd.pending; again=true; else again=false; fi
+}
 # "&live=1" at the end: the page asked, and the answer was to move the live camera
 golive=0; case "$QUERY_STRING" in *\&live=1) golive=1; QUERY_STRING=${QUERY_STRING%&live=1} ;; esac
 
@@ -362,11 +399,12 @@ case "$QUERY_STRING" in
     if [ $golive = 0 ] && live_on "$(cam_ip)"; then printf '%s' "$LIVEMSG"; exit 0; fi
     echo "$(echo $kind | tr a-z A-Z) $n (web)" >> /tmp/ptzkeys.log
     "$OSD" "$kind" "$n" "$key" 24 </dev/null >/dev/null 2>&1 &
-    sleep 1; [ "$loop" = 1 ] && touch /tmp/ptzpatloop
+    sleep 1; [ "$loop" = 1 ] && "$OSD" loopon
     printf '{"ok":true}'; exit 0 ;;
-  action=stopplay)
+  action=stopplay|action=stopplay\&ip=*)   # with a camera: only what runs on that one
     printf 'Content-Type: application/json\r\nCache-Control: no-store\r\n\r\n'
-    "$OSD" playstop; echo "STOP playing (web)" >> /tmp/ptzkeys.log
+    i=${QUERY_STRING#action=stopplay}; i=${i#&ip=}; case "$i" in *[!0-9.]*) printf '{"ok":false,"error":"bad camera"}'; exit 0 ;; esac
+    "$OSD" playstop $i; echo "STOP playing (web)" >> /tmp/ptzkeys.log
     printf '{"ok":true}'; exit 0 ;;
   action=scenes)
     # scenes: one tap sends every camera to its preset. File: n|name|ip:preset ip:preset ...
@@ -409,10 +447,10 @@ case "$QUERY_STRING" in
     line=$(grep "^$n|" /mnt/mtd/oem/etc/ptzpat/scenes.txt 2>/dev/null | head -1)
     [ -n "$line" ] || { printf '{"ok":false,"error":"no such scene"}'; exit 0; }
     if [ $golive = 0 ]; then for t in ${line##*|}; do live_on "${t%%:*}" && { printf '%s' "$LIVEMSG"; exit 0; }; done; fi
-    "$OSD" playstop 2>/dev/null
     c=0; k=0
     for t in ${line##*|}; do
       ip=${t%%:*}; p=${t#*:}
+      "$OSD" playstop "$ip" 2>/dev/null   # a pattern or patrol on a camera that is not in the scene goes on
       tracking_on "$ip" && k=$((k+1))
       # Quick Align: with a correction the noted position is used, else the camera's own preset
       ( "$OSD" corrscene "$ip" "$p" || wget -q -T 3 -O /dev/null "http://$ip/cgi-bin/ptzctrl.cgi?ptzcmd&poscall&$p" ) </dev/null >/dev/null 2>&1 &
@@ -501,7 +539,7 @@ case "$QUERY_STRING" in
     esac
     case $act in
       go) [ -f "$PAT/${ip}_ref.txt" ] || { printf '{"ok":false,"error":"no reference saved yet"}'; exit 0; }
-        [ ! -f /tmp/ptzplay ] || { "$OSD" playstop; sleep 1; }
+        w=0; [ ! -f /tmp/ptzplay ] || w=1; "$OSD" playstop "$ip"; sleep $w
         "$OSD" align go "$ip" >/dev/null 2>&1; rc=$? ;;
       move) x=$(printf '%s' "$body" | sed -n 's/.*&x=\(-\{0,1\}[0-9]\{1,5\}\).*/\1/p'); y=$(printf '%s' "$body" | sed -n 's/.*&y=\(-\{0,1\}[0-9]\{1,5\}\).*/\1/p')
         "$OSD" align move "$ip" "${x:-0}" "${y:-0}" >/dev/null 2>&1; rc=$? ;;
@@ -827,6 +865,76 @@ case "$QUERY_STRING" in
     # restart after the reply has gone out, so the controller program reads the restored files at start
     ( sleep 2; printf 'what=restart' | "$OSD" setform 2>/dev/null | grep -q '"ok":true' || reboot ) </dev/null >/dev/null 2>&1 &
     exit 0 ;;
+  action=updinfo)
+    printf 'Content-Type: application/json\r\nCache-Control: no-store\r\n\r\n'
+    set -- $("$OSD" version 2>/dev/null)
+    u=''; [ ! -f $UNDO/info ] || read -r x u < $UNDO/info
+    printf '{"ok":true,"build":%s,"version":"%s","undo":"%s","pending":%s,"live":%s}' "${1:-0}" "$2" "$u" "$(tf /tmp/ptzupd.pending)" "$(any_live && echo true || echo false)"
+    exit 0 ;;
+  action=updput)
+    printf 'Content-Type: application/json\r\nCache-Control: no-store\r\n\r\n'
+    upd_begin
+    rm -rf /tmp/ptzupd; mkdir -p $UPT; head -c "$CONTENT_LENGTH" > /tmp/ptzupd.in
+    [ "$(wc -c < /tmp/ptzupd.in)" -eq "$CONTENT_LENGTH" ] || upd_fail "The file did not arrive complete. Try again."
+    # nothing in the file is looked at before the signature is right
+    "$OSD" updcheck /tmp/ptzupd.in /tmp/ptzupd.tgz </dev/null >/dev/null 2>&1 || upd_fail "This is not a genuine update file."
+    rm -f /tmp/ptzupd.in
+    [ -z "$(tar tzf /tmp/ptzupd.tgz 2>/dev/null | grep -v -x -E 'info|sums|ptzosd|libptzkeys-qt\.so\.5|mgc\.cgi|index\.html|logo\.png')" ] || upd_fail "Unknown files in the update."
+    (cd $UPT && tar xzf /tmp/ptzupd.tgz) 2>/dev/null || upd_fail "Could not unpack the update."
+    rm -f /tmp/ptzupd.tgz
+    [ -s $UPT/info ] && [ -s $UPT/sums ] && [ "$(wc -l < $UPT/sums)" -eq 5 ] || upd_fail "The update is not complete."
+    read -r nb nv nf < $UPT/info
+    while read -r m n; do [ "$(sum_of "$UPT/$n")" = "$m" ] || upd_fail "The update is damaged."; done < $UPT/sums
+    set -- $("$OSD" version 2>/dev/null)
+    [ "$nb" -gt "${1:-0}" ] 2>/dev/null || upd_fail "Version $2 is installed already."
+    fw=$(sed -n 's:.*<version>\(.*\)</version>.*:\1:p' /mnt/mtd/oem/version/version.xml 2>/dev/null)
+    [ "$fw" = "$nf" ] || upd_fail "This update is for another controller firmware."
+    sh -n $UPT/mgc.cgi 2>/dev/null || upd_fail "The web page script does not run here."
+    # room for the changed files and for a copy of the old ones
+    : > $UPT/todo; : > $UPT/src; kb=200
+    while read -r i n d; do
+      [ -s "$d" ] || upd_fail "The add-ons here are not complete. Install from the Mac once."
+      [ "$(sum_of "$UPT/$n")" = "$(sum_of "$d")" ] && continue
+      echo "$i $d" >> $UPT/todo; echo "$i $n $d" >> $UPT/src
+      kb=$((kb + ($(wc -c < "$d") + $(wc -c < "$UPT/$n")) / 1024 + 2))
+    done <<EOF
+$UPD_MAP
+EOF
+    free=$(df -k /mnt/mtd/oem | tail -1 | awk '{print $(NF-2)}'); old=$(du -sk $UNDO 2>/dev/null | cut -f1)
+    [ $((${free:-0} + ${old:-0})) -ge $kb ] || upd_fail "Not enough free space on the controller."
+    rm -rf /mnt/mtd/oem/etc/ptzundo; mkdir -p $UNDO || upd_fail "Could not save the old version."
+    while read -r i n d; do
+      { cp "$d" "$UNDO/$i" && cmp -s "$d" "$UNDO/$i"; } || { rm -rf /mnt/mtd/oem/etc/ptzundo; upd_fail "Could not save the old version."; }
+      { cp "$UPT/$n" "$d.new" && chmod 755 "$d.new" && cmp -s "$UPT/$n" "$d.new"; } || { rm -rf /mnt/mtd/oem/etc/ptzundo; upd_fail "Could not write the new version."; }
+    done < $UPT/src
+    # the new program has to run here, say the version it should be and pass its own test
+    p=/mnt/mtd/oem/bin/ptzosd.new
+    { [ -f $p ] && [ "$($p version 2>/dev/null)" = "$nb $nv" ] && $p updtest >/dev/null 2>&1; } || { rm -rf /mnt/mtd/oem/etc/ptzundo; upd_fail "The new version does not run here."; }
+    ! any_live || { rm -rf /mnt/mtd/oem/etc/ptzundo; upd_fail "A camera is live. Take it off air first."; }
+    echo "$1 $2" > $UNDO/info
+    upd_place || upd_fail "Could not finish. Tap Go Back, or install from the Mac."
+    echo "UPDATE $2 -> $nv installed (web)" >> /tmp/ptzkeys.log
+    echo "boot $(cat /mnt/mtd/param/ptzboot.count 2>/dev/null): add-ons updated from $2 to $nv (web)" >> /mnt/mtd/param/ptzcrash.log
+    upd_end "{\"ok\":true,\"version\":\"$nv\",\"restart\":$again}" ;;
+  action=updundo)
+    printf 'Content-Type: application/json\r\nCache-Control: no-store\r\n\r\n'
+    upd_begin
+    [ "$(head -c "$CONTENT_LENGTH")" = undo=1 ] || upd_fail "bad request"
+    [ -s $UNDO/info ] || upd_fail "No older version is saved."
+    read -r ob ov < $UNDO/info
+    rm -rf /tmp/ptzupd; mkdir -p $UPT; : > $UPT/todo
+    while read -r i n d; do
+      [ -f "$UNDO/$i" ] || continue
+      { cp "$UNDO/$i" "$d.new" && chmod 755 "$d.new" && cmp -s "$UNDO/$i" "$d.new"; } || upd_fail "Could not write the older version."
+      echo "$i $d" >> $UPT/todo
+    done <<EOF
+$UPD_MAP
+EOF
+    upd_place || upd_fail "Could not finish. Try again, or install from the Mac."
+    rm -rf /mnt/mtd/oem/etc/ptzundo; sync
+    echo "UPDATE undone, back to $ov (web)" >> /tmp/ptzkeys.log
+    echo "boot $(cat /mnt/mtd/param/ptzboot.count 2>/dev/null): add-ons put back to $ov (web)" >> /mnt/mtd/param/ptzcrash.log
+    upd_end "{\"ok\":true,\"version\":\"$ov\",\"restart\":$again}" ;;
   action=crashlog)
     printf 'Content-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\n\r\n'
     [ -f /mnt/mtd/param/ptzcrash.log.old ] && { echo "===== older ====="; cat /mnt/mtd/param/ptzcrash.log.old; echo "===== current ====="; }
@@ -838,15 +946,21 @@ esac
 # shell built-ins (about 3 programs instead of ~65). Without lite: also health, logs and firmware.
 lite=0; case "$QUERY_STRING" in *lite=1*) lite=1 ;; esac
 rd() { v=''; [ -f "$1" ] && read -r v < "$1"; printf '%s' "$v"; }   # first line of a file, no extra program
-tf() { [ -f "$1" ] && echo true || echo false; }
 ip=$(cam_ip)
 track=unknown
 if [ -n "$ip" ] && [ -f "/tmp/ptztrack.$ip" ]; then [ "$(rd /tmp/ptztrack.$ip)" = 1 ] && track=on || track=off; fi
 pl=''; if [ -f /tmp/ptzplay ] && [ ! -f /tmp/ptzslowrun ]; then pl=$(rd /tmp/ptzplay.prog); pl=${pl%%[!A-Z0-9 ]*}; [ -z "$pl" ] && pl=S; fi
+runs=''   # patterns and patrols, at most one per camera: "<pid> <camera> <1 patrol, 2 pattern> <number>"
+if [ -f /tmp/ptzrun ]; then for f in /tmp/ptzrun.[0-9]; do
+  [ -f "$f" ] && read -r x i k n < "$f" || continue
+  case "$i$k$n" in ''|*[!0-9.]*) continue ;; esac
+  g=$(rd "$f.prog"); g=${g%%[!A-Z0-9 ]*}; [ -f "$f.loop" ] && l=true || l=false
+  runs="$runs${runs:+,}{\"cam\":\"$i\",\"kind\":$k,\"n\":$n,\"prog\":\"${g:-S}\",\"loop\":$l}"
+done; fi
 sp=$(rd /tmp/ptzspeed); case "$sp" in ''|*[!0-9]*) sp=100 ;; esac
 up=$(rd /proc/uptime); up=${up%%.*}
 printf 'Content-Type: application/json\r\nCache-Control: no-store\r\n\r\n'
-printf '{"camera":"%s","tracking":"%s","uptime":%s,"time":%s,"playing":"%s","looping":%s,' "$ip" "$track" "${up:-0}" "$(date +%s)" "$pl" "$(tf /tmp/ptzpatloop)"
+printf '{"camera":"%s","tracking":"%s","uptime":%s,"time":%s,"playing":"%s","runs":[%s],"looping":%s,' "$ip" "$track" "${up:-0}" "$(date +%s)" "$pl" "$runs" "$(tf /tmp/ptzpatloop)"
 printf '"grid":%s,"lensdisp":%s,"zoomspeed":%s,"speedpct":%s' "$(tf /mnt/mtd/oem/etc/ptzgrid.on)" "$([ -f /mnt/mtd/oem/etc/ptzlens.off ] && echo false || echo true)" \
   "$([ -f /mnt/mtd/oem/etc/ptzzoomspeed.off ] && echo false || echo true)" "$sp"
 tally_of "$ip"

@@ -34,6 +34,13 @@
 !/guide/img/*
 !/firmware/
 !/firmware/build_csf.py
+!/update/
+!/update/make_update.py
+!/update/make_consts.py
+!/update/verify.h
+!/update/consts.h
+!/update/latest.json
+!/update/*.upd
 !/camdb-test/
 !/camdb-test/t.c
 
@@ -67,4 +74,5 @@ badge-home-early.jpg
 *.db
 *.csf
 *.bin
+*.pem
 qt-*

@@ -42,6 +42,7 @@
   .foot { margin:7px 16px 0; font-size:13px; color:var(--sub); letter-spacing:-.08px; line-height:1.38; }
   .group { background:var(--card); border-radius:10px; overflow:hidden; box-shadow:var(--shadow); }
   .row { position:relative; display:flex; align-items:center; gap:12px; min-height:44px; padding:11px 16px; }
+  .row[hidden] { display:none; }
   .row + .row::before, .row + form::before, #cc-wil + .row::before, #cc-wil .row:first-child::before { content:""; position:absolute; top:0; left:16px; right:0; border-top:.5px solid var(--sep); }
   .row .k { flex:1; min-width:0; }
   .row .v { color:var(--sub); text-align:right; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -257,7 +258,7 @@ span.gl,.preview span.gl{position:absolute;inset:0;padding:0;margin:0;background
   </div>
 
   <div class="group" id="nowplay" style="display:none;margin-top:12px">
-    <div class="row nowplay"><span class="k" id="np-t">Playing</span><span class="bar2"><i id="np-bar"></i></span><button class="stopb" id="np-stop">Stop</button></div>
+    <div id="np-l"></div>
   </div>
 
   <h2>Scenes</h2>
@@ -382,6 +383,7 @@ span.gl,.preview span.gl{position:absolute;inset:0;padding:0;margin:0;background
     <div class="row tap chev" data-sub="gen"><span class="icon" style="background:var(--grey)">⚙︎</span><span class="k">General<span class="sub">Language, key sounds</span></span></div>
     <div class="row tap chev" data-sub="prof"><span class="icon" style="background:var(--blue)">◎</span><span class="k">Location Profiles<span class="sub" id="sum-prof">Church, other places</span></span></div>
     <div class="row tap chev" data-sub="bk"><span class="icon" style="background:var(--green)">⇩</span><span class="k">Backup<span class="sub">Save, download, restore, firmware</span></span></div>
+    <div class="row tap chev" data-sub="upd"><span class="icon" style="background:var(--green)">↑</span><span class="k">Software Update<span class="sub" id="sum-upd">–</span></span></div>
     <div class="row tap chev" data-sub="st"><span class="icon" style="background:var(--orange)">♥︎</span><span class="k">Status &amp; Logs<span class="sub" id="sum-st">–</span></span></div>
   </div>
   <div class="group" style="margin-top:20px"><div class="row action danger tap" id="restart">Restart Controller</div></div>
@@ -439,6 +441,24 @@ span.gl,.preview span.gl{position:absolute;inset:0;padding:0;margin:0;background
     <div class="group">
       <a class="row tap chev" href="/factory.html" style="color:inherit;text-decoration:none"><span class="k">Export, Import &amp; Upgrade<span class="sub">The manufacturer's settings page</span></span></a>
     </div>
+  </div>
+
+  <div class="subpage" id="sub-upd" hidden>
+    <h2>Software Update</h2>
+    <div class="group">
+      <div class="row"><span class="k">Installed</span><span class="v" id="up-ver">–</span></div>
+      <div class="row"><span class="k" id="up-state">Not checked yet</span></div>
+    </div>
+    <div class="foot" id="up-notes" style="white-space:pre-line"></div>
+    <div class="group" style="margin-top:12px">
+      <div class="row action tap" id="up-go">Check for Update</div>
+      <div class="row action tap" id="up-restart" hidden>Restart to Finish</div>
+    </div>
+    <div class="group" style="margin-top:12px">
+      <label class="row action tap" style="cursor:pointer">Install from a File…<input type="file" id="up-file" accept=".upd" style="display:none"></label>
+      <div class="row action danger tap" id="up-undo" hidden>Go Back</div>
+    </div>
+    <div class="foot">This phone or computer gets the update from GitHub and passes it to the controller. It looks once a day when this page is open; nothing is installed until you tap Install. No update while a camera is live.</div>
   </div>
 
   <div class="subpage" id="sub-st" hidden>
@@ -945,6 +965,77 @@ $('rp-restore').onclick = () => {
 };
 
 
+/* ---------- software update: this page fetches it, the controller checks the signature ---------- */
+const UPD_URL = 'https://raw.githubusercontent.com/zacstudios/ptz-controller/main/update/';
+let UP = null, upNew = null, upBusy = false, upReload = false;
+function upRender(msg) {
+  if (!UP) return;
+  const have = upNew && upNew.build > UP.build;
+  $('up-ver').textContent = UP.version || 'older version';
+  $('up-state').textContent = msg || (UP.pending ? 'Installed. Restart the controller to finish.' : have ? 'Version ' + upNew.version + ' is available' : upNew ? 'Up to date' : 'Not checked yet');
+  $('sum-upd').textContent = UP.pending ? 'Restart to finish' : have ? 'Version ' + upNew.version + ' available' : 'Version ' + (UP.version || '–');
+  $('up-notes').textContent = have ? (upNew.notes || []).map(n => '• ' + n).join('\n') : '';
+  $('up-go').textContent = have ? 'Install Version ' + upNew.version : 'Check for Update';
+  $('up-go').setAttribute('aria-disabled', upBusy ? 'true' : 'false');
+  $('up-restart').hidden = !UP.pending;
+  $('up-undo').hidden = !UP.undo; $('up-undo').textContent = 'Go Back to Version ' + UP.undo;
+}
+async function upLoad() { try { const r = await api('updinfo'); if (r.ok) { UP = r; if (!upBusy) upRender(); } } catch (e) {} }
+async function upCheck(quiet) {
+  if (upBusy) return;
+  if (!quiet) upRender('Checking…');
+  try {
+    const r = await fetch(UPD_URL + 'latest.json?t=' + Date.now(), {cache:'no-store'}); if (!r.ok) throw 0;
+    const j = await r.json();
+    if (!(j.build > 0) || !/^[\w.-]+\.upd$/.test(j.file)) throw 0;
+    upNew = j; try { localStorage.updSeen = JSON.stringify({t: Date.now(), j}); } catch (e) {}
+    upRender();
+  } catch (e) { if (!quiet) { upRender('Could not reach GitHub'); toast('This phone or computer needs internet for this. You can also install from a file.', 1); } }
+}
+async function upSend(data) {
+  upBusy = true; upRender('Installing… keep the power on');
+  let r;
+  try { r = await fetch('/cgi-bin/mgc.cgi?action=updput', {method:'POST', headers:{'Content-Type':'application/octet-stream'}, body:data, cache:'no-store'}).then(x => x.json()); }
+  catch (e) { r = {ok:false, error:'No answer from the controller. Check the version here before you try again.'}; }
+  upBusy = false; await upLoad(); upRender();
+  if (!r.ok) { alertBox('Not Installed', esc(r.error)); return; }
+  upDone('Version ' + r.version + ' Installed', r.restart);
+}
+function upDone(title, restart) {
+  if (!restart) { toast(title); setTimeout(() => location.reload(), 1500); return; }
+  alertBox(title, 'Restart the controller to finish. The touchscreen and joystick stop for about a minute.', [{t:'Later'}, {t:'Restart Now', strong:true, fn: upRestart}]);
+}
+async function upRestart() { await upLoad(); if (UP && UP.live) { alertBox('Camera Is Live', 'Take it off air first, then restart.'); return; } upReload = true; doRestart(); }
+async function upInstall() {
+  const n = upNew;
+  upBusy = true; upRender('Downloading…');
+  let d = null;
+  try { const r = await fetch(UPD_URL + n.file, {cache:'no-store'}); if (r.ok) d = await r.arrayBuffer(); } catch (e) {}
+  upBusy = false;
+  if (!d || d.byteLength !== n.size) { upRender(); alertBox('Download Failed', 'Nothing was changed. Try again.'); return; }
+  upSend(d);
+}
+$('up-go').onclick = async () => {
+  if (upBusy) return;
+  if (!UP) { await upLoad(); if (!UP) { toast('Could not reach the controller'); return; } }
+  if (!(upNew && upNew.build > UP.build)) { upCheck(); return; }
+  alertBox('Install Version ' + upNew.version + '?', 'Your cameras, presets, patrols and settings stay as they are. Keep the power on.', [{t:'Cancel'}, {t:'Install', strong:true, fn: upInstall}]);
+};
+$('up-file').onchange = e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f || upBusy) return;
+  alertBox('Install ' + f.name + '?', 'The controller checks that the file is genuine. Your cameras, presets and settings stay as they are.', [{t:'Cancel'}, {t:'Install', strong:true, fn: () => upSend(f)}]);
+};
+$('up-restart').onclick = () => upDone('Restart Controller?', true);
+$('up-undo').onclick = () => alertBox('Go Back to Version ' + UP.undo + '?', 'Puts the older version back. Your cameras, presets and settings stay as they are.', [{t:'Cancel'}, {t:'Go Back', danger:true, strong:true, fn: async () => {
+  let r; try { r = await post('updundo', {undo:1}); } catch (e) { r = {ok:false, error:'No answer from the controller.'}; }
+  await upLoad();
+  if (r.ok) upDone('Version ' + r.version + ' Is Back', r.restart); else alertBox('Not Changed', esc(r.error));
+}}]);
+upLoad().then(() => {   /* once a day by itself; the last answer is kept in this browser */
+  let c = null; try { c = JSON.parse(localStorage.updSeen); } catch (e) {}
+  if (c && c.j && Date.now() - c.t < 864e5) { upNew = c.j; upRender(); } else upCheck(true);
+});
+
 /* ---------- camera control (selected camera) ---------- */
 let ccBusy = false, lastPlay = '';
 let goPics = {}, goIp = '';
@@ -1030,27 +1121,32 @@ function ccStatus(s) {
   if (document.activeElement !== $('cc-slow') && s.slowmove !== undefined) $('cc-slow').value = String(s.slowmove);
   if (document.activeElement !== $('cc-zs')) $('cc-zs').checked = s.zoomspeed !== false;
   $('cc-zsub').textContent = s.zoomspeed !== false ? 'Joystick now at ' + s.speedpct + '% speed (eases off as you zoom in)' : 'Joystick always at full speed';
-  /* playing: "P t0 total i cnt" (patrol) or "S" (pattern going to its start) or pattern "t0 total" */
-  const pl = (s.playing || '').trim();
-  $('nowplay').style.display = pl ? '' : 'none';
-  if (pl) {
-    const w = pl.split(' ');
-    let pct = 0, t = 'Playing';
-    if (w[0] === 'P') { t = 'Patrol playing · stop ' + (+w[3] + 1) + ' of ' + w[4]; pct = 100 * (+w[3]) / Math.max(1, +w[4]); }
-    else if (w[0] === 'S') t = 'Pattern · going to start';
-    else t = 'Pattern playing';
-    $('np-t').textContent = t + (s.looping ? ' · looping' : '');
-    $('np-bar').style.width = pct + '%';
-  }
+  /* runs: one per camera; prog "P t0 total i cnt" (patrol), "P t0 total" (pattern), "S" going to its start. playing: the same
+     for one played the old way, on the selected camera */
+  const rs = (s.runs || []).slice(), pl = (s.playing || '').trim();
+  if (pl) rs.push({ cam: '', kind: pl.split(' ').length > 4 ? 1 : 2, n: '', prog: pl, loop: s.looping });
+  $('nowplay').style.display = rs.length ? '' : 'none';
+  const h = rs.map(r => {
+    const w = r.prog.split(' '), pc = cams.find(x => x.ip === r.cam), on = r.cam ? ' on ' + (pc ? camName(pc) : r.cam) : ' playing';
+    const st = w[0] === 'S' ? ' · going to start' : w.length > 4 ? ' · stop ' + w[3] + ' of ' + w[4] : '';
+    return '<div class="row nowplay"><span class="k">' + esc((r.kind === 1 ? 'Patrol' : 'Pattern') + (r.n ? ' ' + r.n : '') + on + st + (r.loop ? ' · looping' : '')) + '</span>' +
+      (w.length > 4 ? '<span class="bar2"><i style="width:' + 100 * w[3] / Math.max(1, +w[4]) + '%"></i></span>' : '') +
+      '<button class="stopb" data-stop="' + esc(r.cam) + '">Stop</button></div>';
+  }).join('');
+  if ($('np-l').dataset.h !== h) { $('np-l').innerHTML = h; $('np-l').dataset.h = h; }
 }
-$('np-stop').onclick = async () => { try { await api('stopplay'); toast('Stopped'); } catch (e) { toast('Could not reach the controller'); } setTimeout(refresh, 800); };
+$('np-l').addEventListener('click', async e => {
+  const b = e.target.closest('[data-stop]'); if (!b) return;
+  try { await api('stopplay' + (b.dataset.stop ? '&ip=' + b.dataset.stop : '')); toast('Stopped'); } catch (e) { toast('Could not reach the controller'); }
+  setTimeout(refresh, 800);
+});
 
 /* play a patrol / pattern of the camera chosen above; switch to that camera first if needed */
 function askPlay(kind, n) {
   const c = cams.find(x => x.ip === pIp); if (!c) return;
   const name = (kind === 'patrol' ? 'Patrol ' : 'Pattern ') + n;
   const sw = c.ip !== selectedIp ? ' ' + esc(camName(c)) + ' will be selected first.' : '';
-  alertBox('Play ' + name + '?', 'On ' + esc(camName(c)) + '.' + sw + ' Any key on the controller, or Stop on this page, ends it.', [
+  alertBox('Play ' + name + '?', 'On ' + esc(camName(c)) + '.' + sw + ' It goes on when you switch cameras. Any other key while this camera is selected, or Stop on this page, ends it.', [
     {t:'Cancel'}, {t:'Loop', fn: () => play(kind, n, c, 1)}, {t:'Play Once', strong:true, fn: () => play(kind, n, c, 0)}]);
 }
 async function play(kind, n, c, loop, live) {
@@ -1242,7 +1338,7 @@ $('bk-file').onchange = () => {
 
 /* ---------- app shell: tabs, settings sub-pages, moves sub-tabs ---------- */
 const TITLES = {live:'Live', align:'Quick Align', moves:'Moves', cams:'Cameras', settings:'Settings'};
-const SUBT = {net:'Network', gen:'General', prof:'Location Profiles', bk:'Backup', st:'Status & Logs'};
+const SUBT = {net:'Network', gen:'General', prof:'Location Profiles', bk:'Backup', upd:'Software Update', st:'Status & Logs'};
 let tab = 'live', sub = '';
 function show() {
   for (const t in TITLES) $('pg-' + t).hidden = t !== tab;
@@ -1270,7 +1366,7 @@ function route() {
 }
 window.addEventListener('popstate', route);
 document.querySelectorAll('.tabbar button').forEach(b => b.onclick = () => go(b.dataset.tab));
-document.querySelectorAll('[data-sub]').forEach(r => r.onclick = () => go('settings', r.dataset.sub));
+document.querySelectorAll('[data-sub]').forEach(r => r.onclick = () => { go('settings', r.dataset.sub); if (r.dataset.sub === 'upd') upLoad(); });
 let mtab = 'patrols';
 $('mseg').addEventListener('click', e => {
   const b = e.target.closest('[data-m]'); if (!b) return;
@@ -1531,7 +1627,7 @@ alReady = true;
 
 /* ---------- start ---------- */
 let wasOnline = true;
-setInterval(async () => { if (document.hidden) return; await refresh(); if (online && !wasOnline) { camsLoad(); settingsLoad(); rpLoad(); } wasOnline = online; }, 2000);
+setInterval(async () => { if (document.hidden) return; await refresh(); if (online && !wasOnline) { if (upReload) { location.reload(); return; } upLoad(); camsLoad(); settingsLoad(); rpLoad(); } wasOnline = online; }, 2000);
 setInterval(() => { if (!document.hidden) camsLoad(); }, 15000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { refresh(); camsLoad(); quickLoad(); pvTick(); } });
 route(); refresh(); camsLoad(); settingsLoad(); rpLoad(); learnWatch(); scenesLoad(); alLoad(); pfLoad().then(pfResume);

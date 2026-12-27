@@ -1,0 +1,12 @@
+{
+ "build": 15,
+ "version": "1.1.15",
+ "file": "ptz-update-1.1.15.upd",
+ "size": 251474,
+ "notes": [
+  "Patterns and patrols keep running when you switch cameras",
+  "One pattern or patrol per camera at the same time",
+  "SET PRESET and SET HOME say whether they were saved",
+  "Updates from this page"
+ ]
+}
