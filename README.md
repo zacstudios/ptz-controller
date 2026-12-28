@@ -14,7 +14,7 @@ controller on a trusted network only.
 - Export your settings on the controller's own web page, and have the manufacturer's official v0.1.9 firmware file at hand: it is the way back if something goes wrong.
 - The controller restarts, so don't do this just before an event.
 - You need a Mac with Python 3, on the same network as the controller.
-- Download `ptz-controller-addons-v1.1.13.zip` from the [latest release](https://github.com/zacstudios/ptz-controller/releases/latest) and unzip it. If macOS blocks a `.command` file: System Settings > Privacy & Security > **Open Anyway**.
+- Download `ptz-controller-addons-v1.1.16.zip` from the [latest release](https://github.com/zacstudios/ptz-controller/releases/latest) and unzip it. If macOS blocks a `.command` file: System Settings > Privacy & Security > **Open Anyway**.
 
 **Way A: install from the Mac**
 1. Right-click **Check PTZ Controller.command** and choose **Open**.
@@ -1010,7 +1010,7 @@ Undo: `ptzosd.bak-find` (project folder and /mnt/mtd/oem/bin), then restart the 
   `ptzosd updtest` must say ok on the controller. If it were wrong it would refuse every update, not accept a bad one.
 - Undo: `.bak-saved` and `.bak-update` files.
 
-## Patterns and patrols go on when the camera is switched (2026-12-26, v1.1.15, simulated only, not installed)
+## Patterns and patrols go on when the camera is switched (2026-12-26, v1.1.15, simulated only)
 
 - **Before:** the player typed stick frames and presets into the button panel's input, so they went to whichever camera was selected; any key stopped it.
 - **Now:** the player sends to its own camera: ONVIF ContinuousMove / Stop on port 81 (no login), presets by `ptzctrl.cgi?ptzcmd&poscall&<n>`. Nothing is typed.
@@ -1025,3 +1025,13 @@ Undo: `ptzosd.bak-find` (project folder and /mnt/mtd/oem/bin), then restart the 
 - Stick frames that are overdue because the camera answers slowly are skipped, so the end position holds.
 - A camera that refuses ContinuousMove: played the old way (stops at a camera change).
 - **To check on a real camera:** ContinuousMove without login, direction and full speed, a time limit of the camera on a long move, whether switching sends a stop to the old camera, two at once (smooth, end positions).
+
+## The ZOOM SPEED dial is a focus ring (2026-12-28, v1.1.16, simulated only)
+
+- The dial sends one frame per click: `FF 07 02 01` up, `02` down (`FF 07 01` is the PAN/TILT speed dial, untouched). The button hook keeps them from the
+  screen program, notes a letter per click in `/tmp/ptzring` (steps 12, 30, 80, 200 by how fast it is turned) and starts `ptzosd focusring`, which ends 2.5 s after the last click.
+- Up = far, as FOCUS+. Selected camera only. It switches to manual focus (`81 01 04 38 03 FF`) and sends the newest target position (`81 01 04 48 0p 0q 0r 0s FF`), so nothing queues up.
+  A camera that refuses that or does not answer: short pulses of `ptzcmd&focusin|focusout`.
+- Zoom speed (ZOOM keys and twist): hold ZOOM+ or ZOOM- and turn the dial.
+- Not recorded in patterns; does not stop one. `/mnt/mtd/oem/etc/ptzring.off` (empty file) brings the old dial back.
+- **To check on the controller and a camera:** that the real dial keeps clicking past the old 1 to 8 range, its direction, step sizes, that the camera takes the direct position and how smooth it is.

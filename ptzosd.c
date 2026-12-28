@@ -98,8 +98,8 @@ static void msleep(u32 ms)
 }
 
 /* Raise both for every release: the web page only installs a file with a higher BUILD (see "Software update" in README.md) */
-#define BUILD "15"
-#define VERSION "1.1.15"
+#define BUILD "16"
+#define VERSION "1.1.16"
 #include "update/verify.h"
 
 /* smooth letters (Roboto), made by badges/make_glyphs.py */
@@ -236,6 +236,8 @@ static int holdbar = -1;   /* F1/F2 held: filled width 0..200 px of the hold-for
 static int utoa(u32 v, char *b);
 
 #define FOCUS_HOLD "/tmp/ptzfocus.hold"
+#define RING "/tmp/ptzring"            /* clicks of the focus ring, one letter each (ptzkeys.c): far A-D, near a-d, slow to fast */
+#define RING_PID "/tmp/ptzring.pid"    /* the process that follows it */
 /* FOCUS+/- (see ptzkeys.c): while FOCUS_HOLD exists (key held), move the camera's focus with its own HTTP
  * command (its ONVIF focus move is accepted but does nothing); then stop. dir: 1 far, -1 near, 0 auto.
  * The camera's HTTP "focusout" goes far and "focusin" near (checked against its VISCA focus position). */
@@ -3052,6 +3054,102 @@ play:
     if (!replaced) { sys(SYS_unlink, (long)PAT_PLAYT, 0, 0, 0, 0, 0); play_end(n, 1, finished); }
     return 0;
 }
+/* ---- the ZOOM SPEED dial as a focus ring ----
+ * The button hook takes the dial's clicks (FF 07 02 01 up, 02 down) and starts this. Each click moves a target position; only
+ * the newest target is sent (VISCA focus direct), so turning fast never leaves a queue behind. Up = far, as FOCUS+.
+ * A camera that refuses it gets short pulses of its own focus command instead. Ends 2.5 s after the last click. */
+#define FOC_LO 1398
+#define FOC_HI 7356
+#define RING_LO 1000     /* a little wider than the scale (FOC_LO, FOC_HI): the end moves with the zoom, the camera stops there */
+#define RING_HI 8000
+static int ring_cmd(long fd, const unsigned char *q, int len)   /* 0 taken, 1 busy: again later, 2 refused, -1 no answer */
+{
+    unsigned char a[24]; long n; int k, done = 0;
+    if (sys(SYS_write, fd, (long)q, len, 0, 0, 0) != len) return -1;
+    for (k = 0; k < 6; k++) {
+        n = sys(SYS_read, fd, (long)a, sizeof(a), 0, 0, 0);
+        if (n < 0) return done ? 0 : -1;
+        if (n == 4 && (a[1] & 0xf0) == 0x60) return a[2] == 0x02 || a[2] == 0x01 ? 2 : 1;
+        if (n == 3 && (a[1] & 0xf0) == 0x40) return 0;
+        if (n == 3 && (a[1] & 0xf0) == 0x50) done = 1;   /* mostly the end of the move before this one: go on reading */
+    }
+    return -1;
+}
+static int ring_clicks(int *off)   /* the clicks since the last call, added up; *off = how many were read. far + */
+{
+    static const short st[4] = { 12, 30, 80, 200 };
+    char b[64]; long f = sys(SYS_open, (long)RING, 0, 0, 0, 0, 0), n, i; int sum = 0;
+    if (f < 0) return 0;
+    sys(SYS_lseek, f, *off, 0, 0, 0, 0);
+    while ((n = sys(SYS_read, f, (long)b, sizeof(b), 0, 0, 0)) > 0)
+        for (i = 0, *off += (int)n; i < n; i++)
+            sum += b[i] >= 'A' && b[i] <= 'D' ? st[b[i] - 'A'] : b[i] >= 'a' && b[i] <= 'd' ? -st[b[i] - 'a'] : 0;
+    sys(SYS_close, f, 0, 0, 0, 0, 0);
+    return sum;
+}
+static void ring_pulse(const char *ip, int sum)   /* the camera's own focus command, as long as the turn was big */
+{
+    char rep[256]; int ms = sum < 0 ? -sum : sum;
+    http_req(0, ip, 80, sum > 0 ? "/cgi-bin/ptzctrl.cgi?ptzcmd&focusout&5" : "/cgi-bin/ptzctrl.cgi?ptzcmd&focusin&5", "", "", rep, sizeof(rep));
+    msleep(ms < 30 ? 30 : ms > 400 ? 400 : (u32)ms);
+    http_req(0, ip, 80, "/cgi-bin/ptzctrl.cgi?ptzcmd&focusstop&5", "", "", rep, sizeof(rep));
+}
+static int ring_run(void)
+{
+    static const unsigned char qpos[5] = { 0x81, 9, 4, 0x48, 0xff }, manual[6] = { 0x81, 1, 4, 0x38, 3, 0xff };
+    unsigned char go[9] = { 0x81, 1, 4, 0x48, 0, 0, 0, 0, 0xff };
+    char me[12], old[16], ip[17], at[17]; int off = 0, sum, i, rc, target = 0, first = 0, dirty = 0, pulses = 0, noans = 0; u32 v, last; long f, fd = -1;
+    me[mypid_s(me)] = 0; at[0] = 0;
+    for (i = 0; ; i++) {   /* one at a time; one that is just ending makes room */
+        f = sys(SYS_open, (long)RING_PID, 01 | 0100 | 0200, 0644, 0, 0, 0);
+        if (f >= 0) { sys(SYS_write, f, (long)me, slen(me), 0, 0, 0); sys(SYS_close, f, 0, 0, 0, 0, 0); break; }
+        if (rd_text(RING_PID, old, sizeof(old)) > 0 && sys(SYS_kill, (long)parse_u(old, 9), 0, 0, 0, 0, 0) < 0) sys(SYS_unlink, (long)RING_PID, 0, 0, 0, 0, 0);
+        if (i >= 20) return 0;
+        msleep(20);
+    }
+    logres("FOCUS ring\n");
+    last = now_ms() - 1000;
+    for (;;) {
+        sum = ring_clicks(&off);
+        if (sum) {
+            if (!cur_ip(ip)) break;
+            if (!streq(ip, at) || now_ms() - last > 400) {   /* another camera, or a new turn: from where the lens is now */
+                if (!streq(ip, at)) { if (fd >= 0) sys(SYS_close, fd, 0, 0, 0, 0, 0); fd = vs_open(ip); pulses = 0; for (i = 0; (at[i] = ip[i]); i++) ; }
+                noans = 0; dirty = 0;
+                if (!pulses) {
+                    if (fd < 0 || (vs_ask(fd, qpos, 7, &v) && vs_ask(fd, qpos, 7, &v))) pulses = 1;
+                    else { target = first = (int)v; if (ring_cmd(fd, manual, 6) == 2) pulses = 1; }
+                }
+            }
+            else if (!pulses && ((sum < 0 && target > FOC_HI) || (sum > 0 && target < FOC_LO)) && !vs_ask(fd, qpos, 7, &v)) target = (int)v;
+            /* ^ turned past the end and now back: at once, not only after as many clicks back */
+            last = now_ms();
+            if (pulses) ring_pulse(ip, sum);
+            else {
+                target += sum; dirty = 1;
+                if (target < RING_LO) target = RING_LO;
+                if (target > RING_HI) target = RING_HI;
+            }
+        }
+        if (dirty) {
+            go[4] = (unsigned char)((target >> 12) & 15); go[5] = (unsigned char)((target >> 8) & 15);
+            go[6] = (unsigned char)((target >> 4) & 15); go[7] = (unsigned char)(target & 15);
+            rc = ring_cmd(fd, go, 9);
+            if (!rc) { dirty = 0; noans = 0; }
+            else if (rc == 2 || (rc < 0 && ++noans >= 5)) { pulses = 1; dirty = 0; logres("    no direct focus, using pulses\n"); ring_pulse(at, target - first); }
+        }
+        if (now_ms() - last > 2500) {
+            i = off;
+            if (ring_clicks(&i)) continue;   /* one more in the last moment */
+            sys(SYS_unlink, (long)RING, 0, 0, 0, 0, 0);
+            break;
+        }
+        msleep(20);
+    }
+    if (fd >= 0) sys(SYS_close, fd, 0, 0, 0, 0, 0);
+    sys(SYS_unlink, (long)RING_PID, 0, 0, 0, 0, 0);
+    return 0;
+}
 static int corr_scene(const char *ip, int p)   /* scene: camera ip to preset p; 1 = done here (Quick Align), 0 = use the camera's preset */
 {
     char sel[17], cip[16], key[128]; u32 port; int mine = cur_ip(sel) && streq(sel, ip);
@@ -3663,8 +3761,6 @@ static void trk_key(char *key)
  * right edge: focus scale (+ far at the top, - near at the bottom) with a marker and an AF/MF tag;
  * bottom centre: exposure compensation scale -7..+7 with a pointer and an AE/M/SHUT/IRIS/BRT tag.
  * Thin white lines with a soft shadow; amber when something is manual or shifted. */
-#define FOC_LO 1398
-#define FOC_HI 7356
 #define OFW 84
 #define OFH 364
 #define OFY 256     /* focus panel: 20 px below the pop-up badges (y 76..236), 32 px above the speed panel (y 652) */
@@ -4542,7 +4638,7 @@ static void zoom_slow_tick(void)   /* every 20 ms */
         due = nudged = now;   /* the clock is large: against 0 the differences below would be negative */
         if (rd_text(ZSLOW, b, sizeof(b)) > 0 && b[0] >= '1' && b[0] <= '8') cur = b[0] - '0';
     }
-    if (own != spd_zoom) { own = cur = spd_zoom; due = now + 150; }   /* changed on the panel: the screen program is sending it now */
+    if (own != spd_zoom) { own = cur = spd_zoom; due = now + 150; if (exists("/tmp/ptzzoom.hold")) { js_nudge = 3; nudged = now + 100; } }   /* changed on the panel: the screen program is sending it now */
     want = live_now && !exists(PAT_PLAY) && !exists(PAT_REC) && !exists(PAT_ARM) ? zoom_live(own) : own;
     if (want != cur && (int)(now - due) >= 0) {
         unsigned char v[4] = { 0, 0, 0, 0 };
@@ -4612,7 +4708,7 @@ static int glide(struct glide *g, int to, int jump, u32 most)
     }
     return at;
 }
-static int lens_fast(u32 tick) { return exists(FOCUS_HOLD) || exists("/tmp/ptzzoom.hold") || (int)tick - lens_moved < 15; }
+static int lens_fast(u32 tick) { return exists(FOCUS_HOLD) || exists(RING_PID) || exists("/tmp/ptzzoom.hold") || (int)tick - lens_moved < 15; }
 static int lens_gliding;   /* a marker is on its way, or a new reading can come any moment */
 static int lens_waiting;   /* another camera was chosen: panels stay up until it answers, at most 3 s */
 static int lens_values(const char *t, u32 *v)   /* "fm fp ae eo el zp" */
@@ -6341,6 +6437,7 @@ int cmain(int argc, char **argv)
         { int s; for (s = 0; s < RUN_N; s++) sys(SYS_unlink, (long)rf(s, ""), 0, 0, 0, 0, 0); }
         return 0;
     }
+    if (streq(argv[1], "focusring")) return ring_run();
     if (streq(argv[1], "loopon")) {   /* web page: keep repeating what was just started on the selected camera */
         char lip[17];
         run_slot = cur_ip(lip) ? slot_of(lip) : 0; loop_set(1);

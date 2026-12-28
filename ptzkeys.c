@@ -611,6 +611,24 @@ static void run_key(int key)
     argv[0] = (char *)"ptzosd"; argv[1] = (char *)"runkey"; argv[2] = code; argv[n] = 0;
     run_argv(argv);
 }
+/* The ZOOM SPEED dial is a focus ring: its clicks are kept from the screen program and noted in RING, the faster the turn the
+ * bigger the step; "ptzosd focusring" moves the lens. While ZOOM+ or ZOOM- is held it sets the zoom speed as before.
+ * RING_OFF brings the old dial back. */
+#define RING "/tmp/ptzring"
+#define RING_OFF "/mnt/mtd/oem/etc/ptzring.off"
+static int ring_click(int dir)   /* 1 = taken */
+{
+    static unsigned int last; static int ldir; unsigned int t = (unsigned int)ms_now(), gap = t - last; char c; int fd;
+    if (dir != 1 && dir != 2) return 0;
+    if (zk_down || is_there(RING_OFF)) return 0;
+    c = (char)((dir == 1 ? 'A' : 'a') + (dir != ldir || gap > 150 ? 0 : gap > 80 ? 1 : gap > 40 ? 2 : 3));
+    ldir = dir;
+    fd = open(RING, O_WRONLY | O_CREAT | O_APPEND, 0644);
+    if (fd >= 0) { write(fd, &c, 1); close(fd); }
+    if (!last || gap > 1000) run_simple("focusring");   /* it stays for 2.5 s after the last click */
+    last = t;
+    return 1;
+}
 /* Returns the key of a frame completed by this byte, -2 for a pan/tilt frame whose speed byte should
  * become js_new, or -1. */
 static int feed(unsigned char c)
@@ -621,7 +639,7 @@ static int feed(unsigned char c)
             int i; for (i = 1; i < win_len; i++) win[i - 1] = win[i]; win_len--;
             continue;
         }
-        if (win_len >= 2 && win[1] != 0x01 && win[1] != 0x02 && win[1] != 0x03) {
+        if (win_len >= 2 && win[1] != 0x01 && win[1] != 0x02 && win[1] != 0x03 && win[1] != 0x07) {
             int i; for (i = 1; i < win_len; i++) win[i - 1] = win[i]; win_len--;
             continue;
         }
@@ -634,6 +652,8 @@ static int feed(unsigned char c)
         {
             unsigned char key = win[2], state = win[3], tag = win[4];
             win_len = 0;
+            if (win[1] == 0x07)   /* speed dials: 01 pan/tilt, 02 zoom; state 1 up, 2 down */
+                return key == 0x02 && ring_click(state) ? 0x107 : -1;
             if (win[1] != 0x01) {   /* joystick: FF 02 pan/tilt, FF 03 zoom */
                 if (win[1] == 0x02) { js_dir = win[3]; js_spd = win[4]; }
                 if (win[1] == 0x03) { tw_dir = win[3]; tw_spd = win[4]; }

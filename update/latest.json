@@ -1,12 +1,11 @@
 {
- "build": 15,
- "version": "1.1.15",
- "file": "ptz-update-1.1.15.upd",
- "size": 251474,
+ "build": 16,
+ "version": "1.1.16",
+ "file": "ptz-update-1.1.16.upd",
+ "size": 253077,
  "notes": [
-  "Patterns and patrols keep running when you switch cameras",
-  "One pattern or patrol per camera at the same time",
-  "SET PRESET and SET HOME say whether they were saved",
-  "Updates from this page"
+  "The ZOOM SPEED dial is a focus ring",
+  "Hold ZOOM + or - and turn it to set the zoom speed",
+  "Not yet tested on a real controller or camera"
  ]
 }
